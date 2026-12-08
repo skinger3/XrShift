@@ -24,12 +24,18 @@ internal sealed class SceneItem : IDisposable
     /// <summary>Drawn far to near, so nearer things cover farther ones.</summary>
     public float Distance { get; set; }
     public bool Visible { get; set; } = true;
+    /// <summary>Places the item in the room by a matrix of its own (the hand ray and its cursor, which move every frame).</summary>
+    public Matrix4x4? Model { get; set; }
     /// <summary>Brightness, 1 = as is. Screens not looked at can be dimmed.</summary>
     public float Tint { get; set; } = 1f;
     /// <summary>Reading without glasses: how much edges are sharpened (0 = not at all).</summary>
     public float Sharpen { get; set; }
     /// <summary>Contrast, 1 = as it is.</summary>
     public float Contrast { get; set; } = 1f;
+    /// <summary>Reading mode: light pages turned dark, colours kept.</summary>
+    public bool Dark { get; set; }
+    /// <summary>A side-by-side 3D picture: each eye sees its own half.</summary>
+    public bool SideBySide { get; set; }
     /// <summary>
     /// Whether the picture keeps smaller copies of itself for when the screen is drawn small. They make
     /// shrunken text readable, but making them costs graphics-card time on every update, so a screen
@@ -61,6 +67,7 @@ internal sealed class Renderer : IDisposable
             row_major float4x4 Transform;
             float4 Tint;
             float4 Clarity; // x: sharpening, y: contrast, zw: one picture pixel in texture units
+            float4 Look;    // x: 1 = dark reading (lightness turned over, colours kept), y: u scale, z: u offset (3D halves)
         };
         Texture2D Picture : register(t0);
         SamplerState Smooth : register(s0);
@@ -72,7 +79,7 @@ internal sealed class Renderer : IDisposable
         {
             PixelIn p;
             p.position = mul(float4(v.position, 1), Transform);
-            p.uv = v.uv;
+            p.uv = float2(v.uv.x * Look.y + Look.z, v.uv.y);
             return p;
         }
 
@@ -88,6 +95,12 @@ internal sealed class Renderer : IDisposable
                 c.rgb = saturate(c.rgb + Clarity.x * (c.rgb - around));
             }
             c.rgb = saturate((c.rgb - 0.5) * Clarity.y + 0.5);
+            if (Look.x > 0)
+            {
+                // Turn the lightness over and keep the colour: white pages go near-black, black text goes light grey.
+                float light = dot(c.rgb, float3(0.2126, 0.7152, 0.0722));
+                c.rgb = saturate(c.rgb + (0.92 - 1.84 * light));
+            }
             return c * Tint;
         }
         """;
@@ -98,6 +111,7 @@ internal sealed class Renderer : IDisposable
         public Matrix4x4 Transform;
         public Vector4 Tint;
         public Vector4 Clarity;
+        public Vector4 Look;
     }
 
     readonly ID3D11DeviceContext _context;
@@ -115,13 +129,25 @@ internal sealed class Renderer : IDisposable
     readonly List<SceneItem> _items = [];
 
     public ID3D11Device Device { get; }
+    /// <summary>The drawing context; for the drawing thread only.</summary>
+    public ID3D11DeviceContext Context => _context;
     public int Width { get; }
     public int Height { get; }
     /// <summary>True when no graphics card would take the job and Windows' software renderer is drawing.</summary>
     public bool Software { get; }
     /// <summary>The graphics card doing the drawing.</summary>
     public string AdapterName { get; } = "";
+    /// <summary>That card's Windows id (LUID).</summary>
+    public long AdapterLuid { get; }
     public Color4 Background { get; set; } = new(0.012f, 0.016f, 0.024f, 1f);
+    /// <summary>
+    /// The glasses are in their 3D mode (one desktop twice as wide, a half per eye): the scene is drawn once per eye,
+    /// from two points 63 mm apart, so screens stand at their real distance and 3D videos have depth.
+    /// </summary>
+    public bool Stereo { get; set; }
+    /// <summary>The frame is wide enough to hold a picture per eye (3840x1080).</summary>
+    public bool CanStereo => Width >= Height * 3;
+    const float HalfEyeDistance = 0.0315f;
 
     /// <param name="monitor">
     /// The Windows name of the monitor the frames will go to (e.g. "\\.\DISPLAY5"). On a laptop with two
@@ -158,12 +184,19 @@ internal sealed class Renderer : IDisposable
         using (IDXGIAdapter used = dxgiDevice.GetAdapter())
         {
             AdapterName = used.Description.Description;
+            AdapterLuid = ((long)used.Description.Luid.HighPart << 32) | used.Description.Luid.LowPart;
             // When a game is loading the graphics card, this app's few draw calls should still go first:
             // a late frame here is a floating screen that jerks.
-            try { dxgiDevice.SetGPUThreadPriority(7); } catch (Exception) { }
+            string thread, process;
+            try { thread = dxgiDevice.SetGPUThreadPriority(7).Success ? "granted" : "refused"; } catch (Exception) { thread = "refused"; }
+            try { process = D3DKMTSetProcessSchedulingPriorityClass(System.Diagnostics.Process.GetCurrentProcess().Handle, 4 /* high */) == 0 ? "granted" : "refused"; }
+            catch (Exception) { process = "refused"; }
+            if (!s_priorityLogged)
+            {
+                s_priorityLogged = true;
+                Log.Line($"Graphics priority: drawing thread {thread}, whole app {process}.");
+            }
         }
-        try { D3DKMTSetProcessSchedulingPriorityClass(System.Diagnostics.Process.GetCurrentProcess().Handle, 4 /* high */); }
-        catch (Exception) { }
 
         _color = Device.CreateTexture2DMultisample(ColorFormat, (uint)width, (uint)height, Samples, 1, BindFlags.RenderTarget);
         _depth = Device.CreateTexture2DMultisample(Format.D32_Float, (uint)width, (uint)height, Samples, 1, BindFlags.DepthStencil);
@@ -202,6 +235,8 @@ internal sealed class Renderer : IDisposable
         _blend = Device.CreateBlendState(BlendDescription.AlphaBlend); // pictures carry premultiplied alpha
     }
 
+    static bool s_priorityLogged;
+
     [DllImport("gdi32.dll")]
     static extern int D3DKMTSetProcessSchedulingPriorityClass(IntPtr process, int priorityClass);
 
@@ -223,6 +258,25 @@ internal sealed class Renderer : IDisposable
             adapter.Dispose();
         }
         return result;
+    }
+
+    /// <summary>The id (LUID) of the graphics card fit for games: the one with the most memory of its own.</summary>
+    public static long GameAdapterLuid()
+    {
+        using IDXGIFactory1 factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+        long best = 0;
+        ulong most = 0;
+        for (uint a = 0; factory.EnumAdapters1(a, out IDXGIAdapter1? adapter).Success && adapter is not null; a++)
+        {
+            AdapterDescription1 d = adapter.Description1;
+            if ((d.Flags & AdapterFlags.Software) == 0 && (ulong)d.DedicatedVideoMemory > most)
+            {
+                most = (ulong)d.DedicatedVideoMemory;
+                best = ((long)d.Luid.HighPart << 32) | d.Luid.LowPart;
+            }
+            adapter.Dispose();
+        }
+        return best;
     }
 
     /// <summary>The graphics card whose outputs include the named monitor, or null if none claims it.</summary>
@@ -365,12 +419,6 @@ internal sealed class Renderer : IDisposable
         _context.ClearRenderTargetView(_colorView, Background);
         _context.ClearDepthStencilView(_depthView, DepthStencilClearFlags.Depth, 1f, 0);
 
-        // Keep the picture's shape: fit the display's aspect inside the frame.
-        float scale = MathF.Min(Width / (float)optics.Width, Height / (float)optics.Height);
-        float viewWidth = optics.Width * scale, viewHeight = optics.Height * scale;
-        float left = (Width - viewWidth) / 2f, top = (Height - viewHeight) / 2f;
-        _context.RSSetViewport(left, top, viewWidth, viewHeight);
-
         _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
         _context.IASetInputLayout(_layout);
         _context.VSSetShader(_vertexShader);
@@ -382,25 +430,42 @@ internal sealed class Renderer : IDisposable
         _context.OMSetDepthStencilState(_depthState);
         _context.OMSetBlendState(_blend);
 
+        bool stereo = Stereo && CanStereo;
+        int eyes = stereo ? 2 : 1;
+        float frameWidth = Width / (float)eyes;
+        // Keep the picture's shape: fit the display's aspect inside the frame (inside each half, in 3D).
+        float scale = MathF.Min(frameWidth / optics.Width, Height / (float)optics.Height);
+        float viewWidth = optics.Width * scale, viewHeight = optics.Height * scale;
         Matrix4x4 projection = optics.Projection();
-        Matrix4x4 viewProjection = Camera.View(head) * projection;
-
-        foreach (SceneItem item in _items)
+        for (int eye = 0; eye < eyes; eye++)
         {
-            if (!item.Visible) continue;
+            float left = eye * frameWidth + (frameWidth - viewWidth) / 2f, top = (Height - viewHeight) / 2f;
+            _context.RSSetViewport(left, top, viewWidth, viewHeight);
+            // The left eye sits half an eye distance to the left: the world moves right for it.
+            Matrix4x4 shift = stereo ? Matrix4x4.CreateTranslation(eye == 0 ? HalfEyeDistance : -HalfEyeDistance, 0, 0) : Matrix4x4.Identity;
+            Matrix4x4 lockedProjection = shift * projection;
+            Matrix4x4 viewProjection = Camera.View(head) * lockedProjection;
 
-            var constants = new DrawConstants
+            foreach (SceneItem item in _items)
             {
-                Transform = item.HeadLocked ? projection : viewProjection,
-                Tint = new Vector4(item.Tint, item.Tint, item.Tint, 1f),
-                Clarity = new Vector4(item.Sharpen, item.Contrast,
-                    1f / Math.Max(item.PictureSize.Width, 1), 1f / Math.Max(item.PictureSize.Height, 1)),
-            };
-            _context.UpdateSubresource(in constants, _constants);
-            _context.IASetVertexBuffer(0, item.Vertices, (uint)Marshal.SizeOf<MeshVertex>());
-            _context.IASetIndexBuffer(item.Indices, Format.R16_UInt, 0);
-            _context.PSSetShaderResource(0, item.View);
-            _context.DrawIndexed((uint)item.IndexCount, 0, 0);
+                if (!item.Visible) continue;
+                Matrix4x4 through = item.HeadLocked ? lockedProjection : viewProjection;
+                // A 3D video shows its left half to the left eye and its right half to the right; without 3D, the left half.
+                float uScale = item.SideBySide ? 0.5f : 1f, uOffset = item.SideBySide && eye == 1 ? 0.5f : 0f;
+                var constants = new DrawConstants
+                {
+                    Transform = item.Model is { } model ? model * through : through,
+                    Tint = new Vector4(item.Tint, item.Tint, item.Tint, 1f),
+                    Clarity = new Vector4(item.Sharpen, item.Contrast,
+                        1f / Math.Max(item.PictureSize.Width, 1), 1f / Math.Max(item.PictureSize.Height, 1)),
+                    Look = new Vector4(item.Dark ? 1f : 0f, uScale, uOffset, 0f),
+                };
+                _context.UpdateSubresource(in constants, _constants);
+                _context.IASetVertexBuffer(0, item.Vertices, (uint)Marshal.SizeOf<MeshVertex>());
+                _context.IASetIndexBuffer(item.Indices, Format.R16_UInt, 0);
+                _context.PSSetShaderResource(0, item.View);
+                _context.DrawIndexed((uint)item.IndexCount, 0, 0);
+            }
         }
     }
 

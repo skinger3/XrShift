@@ -145,6 +145,45 @@ public class HeadTrackerTests
         Assert.InRange(tracker.GetPose().YawDeg - startYaw, 29.4f, 30.6f);
     }
 
+    // Five minutes of a worn head: quiet jitter (never desk-still), with a look to the side and back every 20 s.
+    static int s_wornUpdates;
+    static float WornSession(bool learn, bool savedOffset = true)
+    {
+        // About 0.3 deg/s about the vertical: what the offset may have become after the glasses warmed up.
+        Vector3 trueBias = AxisMap.Default.Up * 0.005f + AxisMap.Default.Right * 0.002f;
+        var sim = new ImuSimulator { GyroBias = trueBias };
+        var tracker = new HeadTracker();
+        if (savedOffset) tracker.SetGyroBias(Vector3.Zero); // the saved offset from a cold start, now stale
+        tracker.LearnWhileWorn = learn;
+        Run(sim, tracker, 0.5f); // too short for the desk-still check
+        tracker.GetPose();
+        float start = tracker.GetPose().YawDeg;
+        // Jitter of about 1 deg/s at 1.3 and 2.1 Hz all along: too much for the desk-still check.
+        for (int ms = 0; ms < 300_000; ms++)
+        {
+            float t = ms * 0.001f;
+            float yaw = 0.012f * MathF.Sin(t * 8.17f) + 0.008f * MathF.Sin(t * 13.2f);
+            float pitch = 0.010f * MathF.Sin(t * 9.4f + 1);
+            int inCycle = ms % 20_000;
+            if (inCycle >= 10_000 && inCycle < 11_000) yaw += 40 * DegToRad;      // look 40 deg to the left...
+            else if (inCycle >= 14_000 && inCycle < 15_000) yaw -= 40 * DegToRad; // ...and back 3 s later
+            tracker.Update(sim.Step(yawLeft: yaw, pitchUp: pitch));
+        }
+        tracker.GetPose();
+        s_wornUpdates = tracker.WornBiasUpdates;
+        return MathF.Abs(tracker.GetPose().YawDeg - start);
+    }
+
+    [Fact]
+    public void LearnsAChangedGyroOffsetWhileWorn()
+    {
+        float without = WornSession(learn: false), with = WornSession(learn: true);
+        Assert.True(without > 40, $"the stale offset should drift a lot on its own ({without:F1} deg)");
+        Assert.True(with < without / 4, $"learning while worn: {with:F1} deg against {without:F1} deg without, {s_wornUpdates} updates");
+        float firstTime = WornSession(learn: true, savedOffset: false); // never measured on this PC, worn from the start
+        Assert.True(firstTime < without / 4, $"first time: {firstTime:F1} deg against {without:F1} deg");
+    }
+
     [Fact]
     public void PredictionLeadsAMovingHeadAndLeavesAStillOneAlone()
     {

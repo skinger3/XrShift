@@ -160,6 +160,8 @@ internal sealed class Presenter : IDisposable
     double _poseToScreenMs, _poseToScreenSum, _poseToScreenMin = double.MaxValue, _poseToScreenMax;
 
     public long Frames => Interlocked.Read(ref _frames);
+    /// <summary>When a frame last reached the screen, as Windows reports it (Stopwatch ticks); 0 if unknown.</summary>
+    public long LastSyncTicks => Interlocked.Read(ref _lastSyncTicks);
     /// <summary>Average time spent drawing a frame, milliseconds.</summary>
     public double DrawMs => TicksToMs(Interlocked.Read(ref _drawTicks)) / Math.Max(Frames, 1);
     /// <summary>Frames that took longer than 1.5 screen refreshes from one to the next.</summary>
@@ -195,6 +197,8 @@ internal sealed class Presenter : IDisposable
     public Exception? Failure { get; private set; }
     /// <summary>While true nothing is drawn (the window is hidden for game mode).</summary>
     public volatile bool Paused;
+    /// <summary>While set, every finished frame is offered to it (recording a clip).</summary>
+    public volatile ClipRecorder? Recorder;
 
     static double TicksToMs(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
     static long MsToTicks(double ms) => (long)(ms * Stopwatch.Frequency / 1000.0);
@@ -247,12 +251,13 @@ internal sealed class Presenter : IDisposable
                         continue;
                     }
                     long waitFrom = Stopwatch.GetTimestamp();
-                    WaitForSingleObject(_frameReady, 100);
+                    _ = WaitForSingleObject(_frameReady, 100); // a timeout just means draw anyway
                     WaitForLateStart();
 
                     long start = Stopwatch.GetTimestamp();
                     drawFrame();
                     _renderer.ResolveTo(_backBuffer);
+                    Recorder?.Grab(_renderer.Context, _backBuffer);
                     long drawn = Stopwatch.GetTimestamp();
                     _swapChain.Present(1).CheckError();
                     long done = Stopwatch.GetTimestamp();
@@ -372,7 +377,7 @@ internal sealed class Presenter : IDisposable
         {
             long due = -(long)((wait - 0.5) * 10_000); // relative, in 100 ns units
             if (SetWaitableTimer(_timer, ref due, 0, IntPtr.Zero, IntPtr.Zero, false))
-                WaitForSingleObject(_timer, 50);
+                _ = WaitForSingleObject(_timer, 50);
         }
         while (Stopwatch.GetTimestamp() < target) Thread.SpinWait(30);
     }

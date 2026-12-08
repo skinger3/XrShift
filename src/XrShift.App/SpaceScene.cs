@@ -35,7 +35,9 @@ internal sealed class SpaceScene : IDisposable
     readonly Dictionary<string, System.Drawing.Size> _captureSizes = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, Rectangle> _captureBounds = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, long> _refused = new(StringComparer.OrdinalIgnoreCase); // source -> when it was last refused
-    readonly SceneItem _ruler, _crosshair, _status, _hands, _menu, _edges;
+    readonly SceneItem _ruler, _crosshair, _status, _hands, _menu, _edges, _ray, _cursor, _home, _bar, _card, _dwell, _hud;
+    int _dwellLook = -1;
+    int _cursorLook = -1;
     string _edgesShown = "";
     string _menuShown = "";
     HandFrame? _handsShown;
@@ -105,6 +107,43 @@ internal sealed class SpaceScene : IDisposable
             _menu = renderer.Add(PanelMesh.HeadLocked(0, 2f, 36f, 36f * Pictures.MenuHeight / Pictures.MenuWidth), menuPicture, headLocked: true);
         _menu.Visible = false;
 
+        // XR Home's launcher panel, standing in the room where it was called up (see SetHome).
+        _home = renderer.Add(PanelMesh.HeadLocked(0, 0, HomePanel.WidthDeg, HomePanel.HeightDeg, HomePanel.Distance),
+            HomePanel.PictureWidth, HomePanel.PictureHeight, distance: HomePanel.Distance, mips: true);
+        _home.Visible = false;
+
+        // The controls under a screen and the start card: panels of buttons standing in the room (see SetBar).
+        var toolbar = new ButtonBar(ButtonBar.ScreenRows, ButtonBar.ScreenBarWidthDeg, ButtonBar.ScreenBarRowDeg, 0, 0);
+        _bar = renderer.Add(PanelMesh.HeadLocked(0, 0, toolbar.WidthDeg, toolbar.HeightDeg, 1.3f), toolbar.PictureWidth, toolbar.PictureHeight, distance: 1.3f, mips: true);
+        _bar.Visible = false;
+        ButtonBar startCard = ButtonBar.StartCard(0, 0);
+        _card = renderer.Add(PanelMesh.HeadLocked(0, 0, startCard.WidthDeg, startCard.HeightDeg, 1.4f), startCard.PictureWidth, startCard.PictureHeight, distance: 1.4f, mips: true);
+        _card.Visible = false;
+        // Look to click's mark where you look.
+        using (Bitmap dwell = Pictures.Dwell(LookPhase.Idle, 0))
+            _dwell = renderer.Add(PanelMesh.HeadLocked(0, 0, 1.6f, 1.6f), dwell, distance: 0.38f);
+        _dwell.Visible = false;
+
+        // A hand's ray and the ring where it lands: placed in the room every frame (see SetAim).
+        using (Bitmap ring = Pictures.Ring(0, false))
+            _cursor = renderer.Add(PanelMesh.HeadLocked(0, 0, 1.8f, 1.8f), ring, distance: 0.4f);
+        _cursor.Visible = false;
+        using (Bitmap strip = Pictures.RayStrip())
+            _ray = renderer.Add(new Mesh(
+            [
+                new MeshVertex(new System.Numerics.Vector3(-0.5f, 0, 0), new System.Numerics.Vector2(0, 0)),
+                new MeshVertex(new System.Numerics.Vector3(-0.5f, 0, -1), new System.Numerics.Vector2(0, 1)),
+                new MeshVertex(new System.Numerics.Vector3(0.5f, 0, 0), new System.Numerics.Vector2(1, 0)),
+                new MeshVertex(new System.Numerics.Vector3(0.5f, 0, -1), new System.Numerics.Vector2(1, 1)),
+            ],
+            [0, 1, 2, 2, 1, 3]), strip, distance: 0.45f);
+        _ray.Visible = false;
+
+        // The heads-up strip, along the top of the view.
+        using (Bitmap hud = new Bitmap(Pictures.HudWidth, Pictures.HudHeight))
+            _hud = renderer.Add(PanelMesh.HeadLocked(0, 12.3f, 30f, 30f * Pictures.HudHeight / Pictures.HudWidth), hud, headLocked: true);
+        _hud.Visible = false;
+
         const float statusDegreesWide = 26f;
         using (Bitmap status = Pictures.Status(""))
             _status = renderer.Add(
@@ -146,6 +185,86 @@ internal sealed class SpaceScene : IDisposable
         IReadOnlyList<System.Numerics.Vector3[]> points = frame is { Camera: true } ? frame.Hands.Select(h => h.Points).ToList() : [];
         using Bitmap picture = Pictures.Hands(points, pinching, status);
         _renderer.SetPicture(_hands, picture);
+    }
+
+    /// <summary>Shows XR Home's panel facing the given room direction, with a new picture if one is given (it is disposed here). Drawing thread only.</summary>
+    public void SetHome(bool visible, float yawDeg, float pitchDeg, Bitmap? picture)
+    {
+        if (picture is not null)
+        {
+            _renderer.SetPicture(_home, picture);
+            picture.Dispose();
+        }
+        _home.Visible = visible;
+        if (visible) _home.Model = System.Numerics.Matrix4x4.CreateFromYawPitchRoll(yawDeg * MathF.PI / 180f, pitchDeg * MathF.PI / 180f, 0);
+    }
+
+    /// <summary>Shows the controls bar (card false) or the start card facing a room direction, with a new picture if one is given (disposed here). Drawing thread only.</summary>
+    public void SetBar(bool card, bool visible, float yawDeg, float pitchDeg, Bitmap? picture)
+    {
+        SceneItem item = card ? _card : _bar;
+        if (picture is not null)
+        {
+            _renderer.SetPicture(item, picture);
+            picture.Dispose();
+        }
+        item.Visible = visible;
+        if (visible) item.Model = System.Numerics.Matrix4x4.CreateFromYawPitchRoll(yawDeg * MathF.PI / 180f, pitchDeg * MathF.PI / 180f, 0);
+    }
+
+    /// <summary>Shows look to click's mark where you look, or hides it (null). Drawing thread only.</summary>
+    public void SetDwell(DwellView? dwell)
+    {
+        _dwell.Visible = dwell is not null;
+        if (dwell is null) return;
+        System.Numerics.Vector3 to = System.Numerics.Vector3.Normalize(dwell.Direction);
+        System.Numerics.Vector3 up = MathF.Abs(to.Y) > 0.98f ? System.Numerics.Vector3.UnitZ : System.Numerics.Vector3.UnitY;
+        _dwell.Model = System.Numerics.Matrix4x4.CreateWorld(System.Numerics.Vector3.Zero, to, up);
+        int look = (int)dwell.Phase * 100 + (int)MathF.Round(dwell.Progress * 24);
+        if (look == _dwellLook) return;
+        _dwellLook = look;
+        using Bitmap ring = Pictures.Dwell(dwell.Phase, dwell.Progress);
+        _renderer.SetPicture(_dwell, ring);
+    }
+
+    /// <summary>Shows a hand's ray and the cursor where it lands, or hides them (null). Drawing thread only.</summary>
+    public void SetAim(AimView? aim)
+    {
+        _ray.Visible = _cursor.Visible = aim is not null;
+        if (aim is null) return;
+        System.Numerics.Vector3 to = System.Numerics.Vector3.Normalize(aim.CursorDirection);
+        System.Numerics.Vector3 up = MathF.Abs(to.Y) > 0.98f ? System.Numerics.Vector3.UnitZ : System.Numerics.Vector3.UnitY;
+        _cursor.Model = System.Numerics.Matrix4x4.CreateWorld(System.Numerics.Vector3.Zero, to, up);
+        int look = (int)MathF.Round(aim.Closeness * 5) + (aim.Grab ? 10 : 0);
+        if (look != _cursorLook)
+        {
+            _cursorLook = look;
+            using Bitmap ring = Pictures.Ring(aim.Closeness, aim.Grab);
+            _renderer.SetPicture(_cursor, ring);
+        }
+
+        // The strip runs from A (near the hand) to B (where it lands), turned to face the eyes.
+        System.Numerics.Vector3 a = aim.RayStart, b = aim.RayEnd, along = b - a, middle = (a + b) / 2f;
+        if (along.LengthSquared() < 1e-6f) { _ray.Visible = false; return; }
+        System.Numerics.Vector3 side = System.Numerics.Vector3.Cross(along, middle);
+        if (side.LengthSquared() < 1e-9f) { _ray.Visible = false; return; }
+        side = System.Numerics.Vector3.Normalize(side) * 0.006f * MathF.Max(middle.Length(), 0.3f);
+        _ray.Model = new System.Numerics.Matrix4x4(
+            side.X, side.Y, side.Z, 0,
+            0, 0, 0, 0,
+            -along.X, -along.Y, -along.Z, 0,
+            a.X, a.Y, a.Z, 1);
+    }
+
+    /// <summary>Shows or hides the heads-up strip, with a new picture if one is given (disposed here). Drawing thread only.</summary>
+    public void SetHud(bool visible, Bitmap? picture)
+    {
+        if (picture is not null)
+        {
+            _renderer.SetPicture(_hud, picture);
+            picture.Dispose();
+        }
+        _hud.Visible = visible;
     }
 
     public void SetStatus(string text)
@@ -290,7 +409,8 @@ internal sealed class SpaceScene : IDisposable
                 still = $"{spec.Name}|test picture|{width}x{height}";
             }
 
-            Panel panel = spec.ToPanel(width, height, optics);
+            // A side-by-side 3D video takes the shape of one of its halves.
+            Panel panel = spec.ToPanel(spec.SideBySide ? Math.Max(width / 2, 16) : width, height, optics);
             // Shown smaller than life, a picture needs its smaller copies to stay readable; near full size
             // they are never used, and skipping them saves the graphics card work on every update.
             bool mips = spec.Scale < 0.95f;
@@ -345,14 +465,18 @@ internal sealed class SpaceScene : IDisposable
     /// black), and with <paramref name="dim"/> darkens the screens the wearer is not looking at, fading over
     /// about a tenth of a second so the change is not a flicker at the edges.
     /// </summary>
-    public void Look(System.Numerics.Quaternion head, bool dim, bool blank, float seconds, float easyReading = 0)
+    public void Look(System.Numerics.Quaternion head, bool dim, bool blank, float seconds, float easyReading = 0, bool peekDown = false)
     {
         _blank = blank;
         foreach (LiveScreen screen in _screens.Values)
         {
-            // Reading without glasses: sharper edges and a little more contrast on every screen.
-            screen.Item.Sharpen = easyReading * 1.4f;
-            screen.Item.Contrast = 1f + easyReading * 0.3f;
+            // Reading without glasses: sharper edges and a little more contrast on every screen. A screen in crisp
+            // reading mode gets at least a firm amount of both; one in dark reading mode has its pages turned dark.
+            bool crisp = screen.Spec.Reading == 2;
+            screen.Item.Sharpen = MathF.Max(easyReading * 1.4f, crisp ? 0.8f : 0f);
+            screen.Item.Contrast = MathF.Max(1f + easyReading * 0.3f, crisp ? 1.25f : 1f);
+            screen.Item.Dark = screen.Spec.Reading == 1;
+            screen.Item.SideBySide = screen.Spec.SideBySide;
         }
         System.Numerics.Vector3 gaze = System.Numerics.Vector3.Transform(-System.Numerics.Vector3.UnitZ, head);
         LiveScreen? looked = null;
@@ -365,11 +489,16 @@ internal sealed class SpaceScene : IDisposable
                 if (looked is null || panel.Distance < looked.Panel!.Distance) looked = screen;
             }
         }
+        // Looking down below the screens, at the keyboard or the desk: every screen fades out until you look up
+        // again. Not while the gaze is on a screen, so a screen placed low still works.
+        float pitch = MathF.Asin(Math.Clamp(gaze.Y, -1f, 1f)) * 180f / MathF.PI;
+        if (!peekDown || pitch > PeekLeaveDeg) _peeking = false;
+        else if (pitch < PeekEnterDeg && !GazeOnScreen(gaze)) _peeking = true;
         float step = Math.Clamp(seconds * 10f, 0f, 1f);
         foreach (LiveScreen screen in _screens.Values)
         {
             screen.Item.Visible = screen.Shown && !blank;
-            float target = (!dim || looked is null || screen == looked || screen.Spec.FollowsMe ? 1f : DimTo) * screen.Spec.Brightness;
+            float target = _peeking ? 0f : (!dim || looked is null || screen == looked || screen.Spec.FollowsMe ? 1f : DimTo) * screen.Spec.Brightness;
             screen.Item.Tint += (target - screen.Item.Tint) * step;
         }
     }
@@ -381,7 +510,7 @@ internal sealed class SpaceScene : IDisposable
     public void PointToHiddenScreens(System.Numerics.Quaternion head, DisplayOptics optics, bool show)
     {
         var hints = new List<(float AngleDeg, string Name)>();
-        if (show && !_blank)
+        if (show && !_blank && !_peeking)
         {
             var toView = System.Numerics.Quaternion.Conjugate(head);
             float halfX = optics.HorizontalFovDeg / 2f, halfY = optics.VerticalFovDeg / 2f;
@@ -401,6 +530,20 @@ internal sealed class SpaceScene : IDisposable
         _edgesShown = key;
         using Bitmap picture = Pictures.Edges(hints);
         _renderer.SetPicture(_edges, picture);
+    }
+
+    bool _peeking;
+    /// <summary>Head pitch, in degrees, below which the screens fade so you can see your keyboard; and above which they return.</summary>
+    const float PeekEnterDeg = -35f, PeekLeaveDeg = -28f;
+
+    bool GazeOnScreen(System.Numerics.Vector3 gaze)
+    {
+        foreach (LiveScreen screen in _screens.Values)
+        {
+            if (!screen.Shown || screen.Spec.FollowsMe || screen.Panel is not { } panel || !panel.TryHit(gaze, out float s, out float t)) continue;
+            if (MathF.Abs(s) <= 0.55f && MathF.Abs(t) <= 0.55f) return true;
+        }
+        return false;
     }
 
     /// <summary>How bright a screen not looked at is, with dimming on.</summary>
@@ -456,3 +599,9 @@ internal sealed class SpaceScene : IDisposable
 
     static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 }
+
+/// <summary>What to draw of a hand's ray, in room coordinates seen from the eyes (metres).</summary>
+/// <summary>Look to click's mark: the direction looked in (room) and the ring's phase and fill.</summary>
+internal sealed record DwellView(System.Numerics.Vector3 Direction, LookPhase Phase, float Progress);
+
+internal sealed record AimView(System.Numerics.Vector3 RayStart, System.Numerics.Vector3 RayEnd, System.Numerics.Vector3 CursorDirection, float Closeness, bool Grab);

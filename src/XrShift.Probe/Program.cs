@@ -140,7 +140,7 @@ internal static class Program
         {
             if (!data.AsSpan(i, ImuFrame.HeaderTail.Length).SequenceEqual(ImuFrame.HeaderTail)) continue;
             starts.Add(i - 1);
-            Tally(firstBytes, data[i - 1].ToString("x2"));
+            Tally(firstBytes, data[i - 1].ToString("x2", System.Globalization.CultureInfo.InvariantCulture));
         }
 
         Console.WriteLine($"Header candidates (xx 36 00 00 00 80): {starts.Count}");
@@ -150,7 +150,7 @@ internal static class Program
         var markers = new Dictionary<string, int>();
         for (int i = 0; i < starts.Count; i++)
         {
-            if (i > 0) Tally(spacing, (starts[i] - starts[i - 1]).ToString());
+            if (i > 0) Tally(spacing, (starts[i] - starts[i - 1]).ToString(System.Globalization.CultureInfo.InvariantCulture));
             if (starts[i] + ImuFrame.ParseLength <= data.Length)
                 Tally(markers, Convert.ToHexString(data, starts[i] + ImuFrame.MarkerOffset, 6).ToLowerInvariant());
         }

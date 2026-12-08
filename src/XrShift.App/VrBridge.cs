@@ -7,26 +7,64 @@ using XrShift.Tracking;
 namespace XrShift.App;
 
 /// <summary>
-/// VR mode: the glasses become a seated, rotation-only SteamVR headset. XrShift steps aside (as in plain screen
-/// mode) and keeps tracking the head; this class hands the head's direction to XrShift's SteamVR driver through
-/// a small block of shared memory, tells the driver where the glasses are, registers the driver with SteamVR
-/// and starts SteamVR. The driver itself is src/XrShift.SteamVR (C++, built by its build.cmd).
+/// VR mode: the glasses become a seated, rotation-only SteamVR headset. XrShift keeps tracking the head; this
+/// class hands the head's direction to XrShift's SteamVR driver through a small block of shared memory, tells
+/// the driver where the glasses are, registers the driver with SteamVR and starts SteamVR. SteamVR's finished
+/// frames come back through a second block and XrShift's <see cref="VrWindow"/> shows them on the glasses; that
+/// window never takes the focus from the game. The driver itself is src/XrShift.SteamVR
+/// (C++, built by its build.ps1).
 /// </summary>
 internal sealed class VrBridge : IDisposable
 {
     // Layout shared with driver.cpp: sequence (odd while writing), magic, w, x, y, z, written (QPC ticks).
     const int Size = 64;
     const int Magic = 0x56535258; // 'XRSV'
-    readonly MemoryMappedFile _file;
-    readonly MemoryMappedViewAccessor _view;
+    readonly MemoryMappedFile _file, _frameFile;
+    readonly MemoryMappedViewAccessor _view, _frameView;
     int _sequence;
     readonly object _gate = new();
+
+    // Layout shared with driver.cpp (SharedFrame): sequence, magic 'XRSF', width, height, view format, latest,
+    // three texture handles, frame id, written (QPC), vsync (QPC, written here), generation.
+    const int FrameSize = 128;
+    const int FrameMagic = 0x46535258;
 
     public VrBridge()
     {
         _file = MemoryMappedFile.CreateOrOpen(@"Local\XrShift.VrPose", Size, MemoryMappedFileAccess.ReadWrite);
         _view = _file.CreateViewAccessor(0, Size);
         _view.Write(4, Magic);
+        _frameFile = MemoryMappedFile.CreateOrOpen(@"Local\XrShift.VrFrame", FrameSize, MemoryMappedFileAccess.ReadWrite);
+        _frameView = _frameFile.CreateViewAccessor(0, FrameSize);
+    }
+
+    /// <summary>The newest frame SteamVR handed over, as the driver describes it.</summary>
+    public readonly record struct FrameInfo(int Width, int Height, int ViewFormat, int Latest, long Handle0, long Handle1, long Handle2, long Written, int Generation);
+
+    /// <summary>Reads which shared texture holds SteamVR's newest frame. False while the driver has not shared any.</summary>
+    public bool ReadFrame(out FrameInfo frame)
+    {
+        frame = default;
+        for (int attempt = 0; attempt < 8; attempt++)
+        {
+            int before = _frameView.ReadInt32(0);
+            if ((before & 1) != 0) { Thread.SpinWait(20); continue; }
+            Thread.MemoryBarrier();
+            if (_frameView.ReadInt32(4) != FrameMagic) return false;
+            var read = new FrameInfo(_frameView.ReadInt32(8), _frameView.ReadInt32(12), _frameView.ReadInt32(16), _frameView.ReadInt32(20),
+                _frameView.ReadInt64(24), _frameView.ReadInt64(32), _frameView.ReadInt64(40), _frameView.ReadInt64(56), _frameView.ReadInt32(72));
+            Thread.MemoryBarrier();
+            if (_frameView.ReadInt32(0) != before) continue;
+            frame = read;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>When XrShift's last frame reached the glasses (Stopwatch ticks): SteamVR times its frames to it.</summary>
+    public void WriteVsync(long ticks)
+    {
+        if (ticks != 0) _frameView.Write(64, ticks);
     }
 
     /// <summary>Hands the latest head direction to the driver. Called for every motion-sensor reading.</summary>
@@ -50,6 +88,8 @@ internal sealed class VrBridge : IDisposable
     {
         _view.Dispose();
         _file.Dispose();
+        _frameView.Dispose();
+        _frameFile.Dispose();
     }
 
     /// <summary>Folder holding the driver as SteamVR wants it (driver.vrdrivermanifest, bin\win64\driver_xrshift.dll).</summary>
@@ -82,10 +122,55 @@ internal sealed class VrBridge : IDisposable
     }
 
     /// <summary>
+    /// The window of the game SteamVR is showing, found from SteamVR's own log ("StartSceneApplicationTransitionFromProcess(pid, ...)"),
+    /// or zero. SteamVR's own tools (Room Setup and the like) do not count.
+    /// </summary>
+    public static IntPtr SceneWindow()
+    {
+        try
+        {
+            if (SteamVrFolder() is not { } steamVr) return IntPtr.Zero;
+            string log = Path.GetFullPath(Path.Combine(steamVr, "..", "..", "..", "logs", "vrserver.txt"));
+            if (!File.Exists(log)) return IntPtr.Zero;
+            string tail;
+            using (var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                stream.Seek(Math.Max(0, stream.Length - 256 * 1024), SeekOrigin.Begin);
+                using var reader = new StreamReader(stream);
+                tail = reader.ReadToEnd();
+            }
+            const string marker = "StartSceneApplicationTransitionFromProcess(";
+            for (int at = tail.LastIndexOf(marker, StringComparison.Ordinal); at >= 0; at = at == 0 ? -1 : tail.LastIndexOf(marker, at - 1, StringComparison.Ordinal))
+            {
+                int start = at + marker.Length, comma = tail.IndexOf(',', start), end = tail.IndexOf('\n', start);
+                if (comma < 0 || !int.TryParse(tail.AsSpan(start, comma - start).Trim(), out int pid)) continue;
+                string line = end > comma ? tail[comma..end] : tail[comma..];
+                if (line.Contains("SteamVR", StringComparison.OrdinalIgnoreCase)) continue; // Room Setup, the dashboard
+                // ", <path of the game's program>, steam.app.<id>)": the program, to be sure the number still belongs to it.
+                string[] fields = line.Split(',', StringSplitOptions.TrimEntries);
+                string program = fields.Length > 1 ? Path.GetFileNameWithoutExtension(fields[1]) : "";
+                try
+                {
+                    using var process = System.Diagnostics.Process.GetProcessById(pid);
+                    if (process.HasExited || !string.Equals(process.ProcessName, program, StringComparison.OrdinalIgnoreCase)) return IntPtr.Zero;
+                    return process.MainWindowHandle;
+                }
+                catch (ArgumentException) { return IntPtr.Zero; } // that game has closed
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { }
+        return IntPtr.Zero;
+    }
+
+    /// <summary>
     /// Writes what the driver needs to know (the glasses' place on the desktop, side-by-side 3D or not, refresh
     /// and view angle), registers the driver with SteamVR and starts SteamVR. Returns a reason if it could not.
     /// </summary>
-    public static string? Start(Rectangle glasses, double hz, float fovDeg)
+    /// <param name="pictureLuid">
+    /// The graphics card fit for games, when the frames should come back to XrShift's VR window; null for SteamVR's
+    /// own window on the glasses.
+    /// </param>
+    public static string? Start(Rectangle glasses, double hz, float fovDeg, long? pictureLuid = null)
     {
         if (!DriverPresent) return "the VR driver is not built into this copy of XrShift";
         string? steamVr = SteamVrFolder();
@@ -95,7 +180,7 @@ internal sealed class VrBridge : IDisposable
         bool stereo = glasses.Width >= glasses.Height * 3;
         Directory.CreateDirectory(TrackingConfig.Folder);
         File.WriteAllText(Path.Combine(TrackingConfig.Folder, "vr.txt"), string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"{glasses.X},{glasses.Y},{glasses.Width},{glasses.Height},{(stereo ? 1 : 0)},{Math.Round(hz)},{fovDeg:F1}"));
+            $"{glasses.X},{glasses.Y},{glasses.Width},{glasses.Height},{(stereo ? 1 : 0)},{Math.Round(hz)},{fovDeg:F1},{(pictureLuid is null ? 0 : 1)},{pictureLuid ?? 0:x}"));
 
         try
         {
@@ -109,7 +194,8 @@ internal sealed class VrBridge : IDisposable
         {
             return "could not start SteamVR: " + e.Message;
         }
-        Log.Line($"VR mode: glasses at {glasses}, {(stereo ? "side-by-side 3D" : "flat (switch the glasses to 3D for depth)")}, {hz:F0} Hz; SteamVR starting.");
+        Log.Line($"VR mode: glasses at {glasses}, {(stereo ? "side-by-side 3D" : "flat (switch the glasses to 3D for depth)")}, {hz:F0} Hz, "
+            + (pictureLuid is null ? "picture in SteamVR's own window" : "picture through XrShift") + "; SteamVR starting.");
         return null;
     }
 }

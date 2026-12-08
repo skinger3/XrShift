@@ -1,0 +1,11 @@
+name: An idea
+description: Suggest something XrShift could do
+labels: [idea]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: What you'd like to do, and why. A situation helps ("when I'm gaming and want to check a chat...").
+    validations:
+      required: true

@@ -86,7 +86,7 @@ internal sealed class WelcomeCard : Control
         {
             var dot = new RectangleF(x, y, 26 * d, 26 * d);
             g.FillEllipse(accent, dot);
-            using (Font n = Ui.Text(10f, bold: true)) g.DrawString((i + 1).ToString(), n, onAccent, dot, centred);
+            using (Font n = Ui.Text(10f, bold: true)) g.DrawString((i + 1).ToString(System.Globalization.CultureInfo.CurrentCulture), n, onAccent, dot, centred);
             float tx = x + 40 * d, width = Width - tx - 28 * d;
             g.DrawString(Steps[i].Title, stepTitle, inkBrush, tx, y + 2 * d);
             var text = new RectangleF(tx, y + 24 * d, width, 60 * d);

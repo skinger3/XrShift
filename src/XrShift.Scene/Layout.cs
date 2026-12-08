@@ -69,6 +69,13 @@ public sealed record ScreenSpec
     public float Brightness { get; init; } = 1f;
     /// <summary>The screen stays in the same place in your view when you turn (a heads-up screen), instead of in the room.</summary>
     public bool FollowsMe { get; init; }
+    /// <summary>Reading mode: 0 as it is, 1 dark (light pages turned dark, colours kept), 2 crisp (sharper text, more contrast).</summary>
+    public int Reading { get; init; }
+    /// <summary>
+    /// The picture is a side-by-side 3D video: each eye sees its own half when the glasses are in their 3D mode, and
+    /// the screen takes the shape of one half.
+    /// </summary>
+    public bool SideBySide { get; init; }
 
     const float MetresPerInch = 0.0254f;
 

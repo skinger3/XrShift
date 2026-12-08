@@ -108,6 +108,20 @@ public class LayoutTests
         Assert.Equal(screen.Window, back.Screens[0].Window);
     }
 
+    [Fact]
+    public void KeepsReadingModeAnd3D()
+    {
+        var screen = new ScreenSpec { Name = "Tickets", Reading = 1, SideBySide = true };
+        Assert.True(Layout.TryParse(new Layout().Add(screen).ToJson(), out Layout back));
+        Assert.Equal(1, back.Screens[0].Reading);
+        Assert.True(back.Screens[0].SideBySide);
+
+        // A layout saved before these existed loads with both off.
+        Assert.True(Layout.TryParse(new Layout().Add(new ScreenSpec()).ToJson().Replace("\"Reading\": 0,", "").Replace("\"SideBySide\": false,", ""), out Layout old));
+        Assert.Equal(0, old.Screens[0].Reading);
+        Assert.False(old.Screens[0].SideBySide);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("not json")]

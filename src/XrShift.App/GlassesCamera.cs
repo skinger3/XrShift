@@ -76,6 +76,7 @@ internal sealed class GlassesCamera : IDisposable
                     _client?.Dispose();
                     _client = client.GetStream();
                 }
+                Log.Line("Glasses camera: the hand helper is connected.");
             }
             catch (Exception) when (ct.IsCancellationRequested) { return; }
             catch (Exception) { Thread.Sleep(200); }
@@ -109,7 +110,11 @@ internal sealed class GlassesCamera : IDisposable
                     int n = stream.Read(buffer, 0, buffer.Length);
                     if (n == 0) break;
                     long now = _clock.ElapsedMilliseconds;
-                    if (now - Interlocked.Read(ref _lastDataMs) > 1500) _streamingSinceMs = now;
+                    if (now - Interlocked.Read(ref _lastDataMs) > 1500)
+                    {
+                        _streamingSinceMs = now;
+                        Log.Line("Glasses camera: pictures arriving.");
+                    }
                     Interlocked.Exchange(ref _lastDataMs, now);
                     Pass(buffer, n, pending);
                 }

@@ -23,8 +23,19 @@ internal sealed class PerfWatch : IDisposable
     double _worstCard;
     int _badTicks, _ticks;
     bool _busy;
+    /// <summary>
+    /// A program (a game, usually) has kept a graphics card nearly full while the glasses dropped frames: its name
+    /// and share. Raised once per program per run, on a timer thread.
+    /// </summary>
+    public event Action<string, double>? Hogging;
+    readonly HashSet<string> _hogsTold = new(StringComparer.OrdinalIgnoreCase);
+    string? _hog;
+    int _hogTicks;
     /// <summary>More to say in each line (where the time goes in the app); called on a timer thread.</summary>
     public Func<string>? Extra { get; set; }
+    /// <summary>The latest readings, for the heads-up strip: processor and busiest graphics card, percent.</summary>
+    public double LastCpu { get; private set; }
+    public double LastGpu { get; private set; }
 
     public PerfWatch(Func<(double Fps, double RefreshHz, long SlowFrames, double PoseToScreenMs)> glasses)
     {
@@ -109,6 +120,8 @@ internal sealed class PerfWatch : IDisposable
         catch (Exception) { }
 
         double busiest = card3d.Count > 0 ? card3d.Values.Max() : 0;
+        LastCpu = cpu;
+        LastGpu = busiest;
         _worstCard = Math.Max(_worstCard, busiest);
         _ticks++;
         bool dropping = refresh > 1 && fps > 1 && fps < refresh * 0.9;
@@ -116,6 +129,26 @@ internal sealed class PerfWatch : IDisposable
         // 33 ms all the time, and flagging that filled the log before a game was ever started.
         bool bad = dropping || busiest >= 90;
         if (bad) _badTicks++;
+
+        // Who is filling the card while the glasses drop frames? Three readings in a row (6 s) before saying so.
+        (string Name, double Percent)? hog = null;
+        if (dropping)
+        {
+            foreach (var kv in byProcess.Where(kv => kv.Value >= 55).OrderByDescending(kv => kv.Value))
+            {
+                string name = NameOf(kv.Key.Pid);
+                if (name is "XrShift" or "dwm" or "csrss" or "System") continue;
+                hog = (name, kv.Value);
+                break;
+            }
+        }
+        _hogTicks = hog is { } h && string.Equals(h.Name, _hog, StringComparison.OrdinalIgnoreCase) ? _hogTicks + 1 : hog is null ? 0 : 1;
+        _hog = hog?.Name;
+        if (hog is { } found && _hogTicks >= 3 && _hogsTold.Add(found.Name))
+        {
+            Log.Line(string.Create(CultureInfo.InvariantCulture, $"{found.Name} is using {found.Percent:F0}% of the graphics card while the glasses drop frames."));
+            try { Hogging?.Invoke(found.Name, found.Percent); } catch (Exception) { }
+        }
 
         // Say something every reading while there is trouble, otherwise once a minute, and never fill the disk.
         _quietTicks = bad ? 0 : _quietTicks + 1;

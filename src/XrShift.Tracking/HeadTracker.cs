@@ -31,6 +31,10 @@ public sealed class HeadTracker
     public bool HasPose { get { lock (_gate) return _filter.IsInitialized; } }
     /// <summary>How many times the gyro offset has been measured from the live stream since start.</summary>
     public int BiasUpdates { get { lock (_gate) return _filter.BiasUpdates; } }
+    /// <summary>Learn the gyro offset from quiet moments while worn (see <see cref="OrientationFilter.LearnWhileWorn"/>).</summary>
+    public bool LearnWhileWorn { get { lock (_gate) return _filter.LearnWhileWorn; } set { lock (_gate) _filter.LearnWhileWorn = value; } }
+    /// <summary>How many times the gyro offset was nudged from quiet moments while the glasses were worn.</summary>
+    public int WornBiasUpdates { get { lock (_gate) return _filter.WornUpdates; } }
 
     /// <summary>Starts from a gyro offset (rad/s) measured earlier, e.g. <see cref="TrackingConfig.TryLoadGyroBias"/>.</summary>
     public void SetGyroBias(Vector3 bias)

@@ -13,11 +13,16 @@ public enum Arrangement
     Focus,
     /// <summary>The chosen screen big, gently curved and straight ahead; every other screen hidden.</summary>
     Cinema,
+    /// <summary>
+    /// A room: the chosen screen ahead and one screen on each side of you, each at full size, so you turn to each
+    /// rather than squeezing them into one view; every other screen hidden. The calm start for stationary mode.
+    /// </summary>
+    Room,
 }
 
 public static class Presets
 {
-    const float GapDeg = 2.5f, FocusSideScale = 0.6f;
+    const float GapDeg = 2.5f, FocusSideScale = 0.6f, RoomSideDeg = 60f;
 
     /// <summary>
     /// Rearranges the shown screens; hidden ones keep their place. Screens keep their left-to-right order.
@@ -114,6 +119,28 @@ public static class Presets
                 foreach (ScreenSpec other in shown.Where(s => s.Id != main.Id)) placed[other.Id] = other with { Visible = false };
                 break;
             }
+
+            case Arrangement.Room:
+            {
+                ScreenSpec main = shown.FirstOrDefault(s => s.Id == mainId)
+                    ?? shown.OrderBy(s => MathF.Abs(s.YawDeg) + MathF.Abs(s.PitchDeg)).First();
+                ScreenSpec Full(ScreenSpec s, float yaw) => s with
+                {
+                    Scale = ScreenSpec.ScaleToFit(pictureSize(s).Height, optics), YawDeg = yaw, PitchDeg = 0, TiltDeg = 0, TurnDeg = 0, CurveDeg = 0, Visible = true,
+                };
+                placed[main.Id] = Full(main, 0);
+                // The two nearest the front go to the left and right, keeping which side they were on where they can.
+                List<ScreenSpec> sides = shown.Where(s => s.Id != main.Id).OrderBy(s => MathF.Abs(s.YawDeg - main.YawDeg)).Take(2)
+                    .OrderByDescending(s => s.YawDeg).ToList();
+                if (sides.Count == 1) placed[sides[0].Id] = Full(sides[0], sides[0].YawDeg >= main.YawDeg ? RoomSideDeg : -RoomSideDeg);
+                else if (sides.Count == 2)
+                {
+                    placed[sides[0].Id] = Full(sides[0], RoomSideDeg);
+                    placed[sides[1].Id] = Full(sides[1], -RoomSideDeg);
+                }
+                foreach (ScreenSpec other in shown.Where(s => !placed.ContainsKey(s.Id))) placed[other.Id] = other with { Visible = false };
+                break;
+            }
         }
 
         return layout with
@@ -132,6 +159,41 @@ public static class Presets
         // A screen's angle does not shrink quite in step with its size, so a few passes settle it.
         for (int pass = 0; pass < 6; pass++) layout = FitOnce(layout, pictureSize, optics, marginDeg);
         return layout;
+    }
+
+    /// <summary>
+    /// The screens for the mode being switched to (Follow or Stationary): the same screens as the mode being
+    /// left, so no monitor has to be made or removed (that makes Windows rebuild every virtual monitor, and the
+    /// screens flash and windows jump), each where this mode had it. A screen this mode has never placed takes
+    /// its place from the other mode; so do all of them if this mode's screens are squeezed (all tiny, from
+    /// gathering them into one view). Monitors only this mode had are dropped; its pinned windows are kept.
+    /// </summary>
+    /// <param name="leaving">The screens of the mode being left.</param>
+    /// <param name="own">This mode's own saved screens, or null the first time.</param>
+    public static Layout ForMode(Layout leaving, Layout? own)
+    {
+        if (own is null) return leaving;
+        bool squeezed = IsSqueezed(own);
+        static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        var screens = new List<ScreenSpec>();
+        foreach (ScreenSpec s in leaving.Screens)
+        {
+            ScreenSpec? mine = own.Screens.FirstOrDefault(o => Same(o.Source, s.Source));
+            screens.Add(mine is null ? s
+                : squeezed ? mine with { YawDeg = s.YawDeg, PitchDeg = s.PitchDeg, Scale = s.Scale, Distance = s.Distance, TurnDeg = s.TurnDeg, CurveDeg = s.CurveDeg, TiltDeg = s.TiltDeg }
+                : mine);
+        }
+        foreach (ScreenSpec o in own.Screens)
+            if (o.DisplayName is null && !screens.Any(s => Same(s.Source, o.Source)))
+                screens.Add(squeezed ? o with { Scale = MathF.Max(o.Scale, 0.85f), Distance = 2f } : o);
+        return own with { Screens = screens };
+    }
+
+    /// <summary>The shown screens are squeezed together: on average under a third of their natural size.</summary>
+    public static bool IsSqueezed(Layout layout)
+    {
+        List<ScreenSpec> shown = layout.Screens.Where(s => s.Visible).ToList();
+        return shown.Count >= 2 && shown.Average(s => s.Scale) < 0.35f;
     }
 
     static Layout FitOnce(Layout layout, Func<ScreenSpec, (int Width, int Height)> pictureSize, DisplayOptics optics, float marginDeg)

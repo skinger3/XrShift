@@ -1,0 +1,35 @@
+name: Something isn't working
+description: Report a problem with XrShift
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: glasses
+    attributes:
+      label: Glasses
+      description: Model, and Follow or Stationary mode at the time.
+      placeholder: XREAL One Pro, Stationary
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: PC
+      description: Laptop or PC model, and its graphics card(s).
+  - type: input
+    id: version
+    attributes:
+      label: XrShift version
+      description: Shown in Settings, on the XrShift card.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log of the last run
+      description: The contents of %LOCALAPPDATA%\XrShift\last-run.txt. It holds timings and settings, never window titles or what's on your screens.
+      render: text

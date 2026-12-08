@@ -67,8 +67,8 @@ internal static class Program
         // "Continue / Quit" box, which leaves the virtual monitors behind.
         // One known harmless case is let through: Windows finishing a cross-thread call for a window of an
         // earlier session that is already gone (it crashed the app in a loop on 2026-11-17 after a replug).
-        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-        Application.ThreadException += (_, e) => LiveApp.WindowError(e.Exception);
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException, threadScope: false);
+        LiveApp.CatchWindowErrors();
         AppDomain.CurrentDomain.UnhandledException += (sender, e) =>
         {
             Log.Line("XrShift stopped because of an error on a background thread:");
@@ -77,7 +77,9 @@ internal static class Program
         };
         try
         {
-            return LiveApp.Run(args);
+            int code = LiveApp.Run(args);
+            Log.Line($"XrShift closed{(code == 0 ? "" : $" (code {code})")}.");
+            return code;
         }
         catch (Exception e)
         {
@@ -137,7 +139,7 @@ internal static class Program
             return 2;
         }
         bool answers = VirtualMonitors.Reachable(out string problem);
-        Console.WriteLine($"Virtual Display Driver: installed, set to {VirtualMonitors.Count()?.ToString() ?? "?"} monitor(s), " +
+        Console.WriteLine($"Virtual Display Driver: installed, set to {VirtualMonitors.Count()?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?"} monitor(s), " +
             (answers ? "takes commands on its pipe." : $"does not take commands ({problem})."));
         // "--virtual 1920x1080@120" puts every virtual monitor in that mode.
         DisplayModes.Mode? wanted = null;
@@ -240,9 +242,49 @@ internal static class Program
         scene.SetStatus($"{status}   {layout.Screens.Count} screens   view {view.FovDeg:F1}°");
 
         Quaternion trim = Quaternion.CreateFromYawPitchRoll(0, -view.LevelDeg * DegToRad, view.RollDeg * DegToRad);
-        scene.Look(head * trim, false, false, 1f, Number(args, "--easy", view.EasyReading));
+        scene.Look(head * trim, false, false, 1f, Number(args, "--easy", view.EasyReading), view.PeekDown);
         scene.PointToHiddenScreens(head * trim, optics, view.EdgeArrows);
+        // --home: XR Home's panel straight ahead with made-up windows, the second tile lit (to check how it looks).
+        if (args.Contains("--home"))
+        {
+            string[] names = ["Edge", "File Explorer", "Spotify", "Steam", "Discord", "Notepad", "Calculator", "VLC media player", "Paint", "Photos", "Word", "Excel"];
+            Pictures.HomeItem[] apps = names.Select(n => new Pictures.HomeItem(null, n, "")).ToArray();
+            var panel = new XrShift.Scene.HomePanel(5, 3, apps: apps.Length);
+            Pictures.HomeItem[] windows =
+            [
+                new(null, "Browser", "A web page"), new(null, "Teams", "Chat"), new(null, "Notepad", "Notes.txt"),
+                new(null, "Spotify", "Music"), new(null, "Explorer", "Documents"),
+            ];
+            Pictures.HomeItem[] screens = [new(null, "Laptop screen", "", true), new(null, "Extra monitor 1", "", false), new(null, "Video", "", true)];
+            scene.SetHome(true, 0, 0, Pictures.Home(panel, windows, apps, screens, 1, "Work", "14:05"));
+        }
+        // --hud: the heads-up strip with made-up readings (to check how it looks).
+        if (args.Contains("--hud"))
+            scene.SetHud(true, Pictures.Hud(new Hud.Reading("14:05", "Mon 7 Dec", 64, false, "Midnight City  ·  M83", 12, 34)));
+        // --aim: a hand ray from the right shoulder to a spot 10 degrees right and 5 down, 2 m away, half pinched (to check how it looks).
+        if (args.Contains("--aim"))
+        {
+            var spot = System.Numerics.Vector3.Normalize(new System.Numerics.Vector3(0.18f, -0.09f, -1f));
+            System.Numerics.Vector3 shoulder = XrShift.Scene.HandAim.Shoulder(true);
+            scene.SetAim(new AimView(shoulder + System.Numerics.Vector3.Normalize(spot * 2f - shoulder) * 0.4f, spot * 2f, spot, 0.5f, false));
+        }
         if (args.Contains("--menu")) scene.SetMenu(["Hide all", "Recentre", "Put here", "Next profile", "Close"], 1);
+        // --bar: the controls under the first visible screen, "Bigger" lit, with look to click's ring half full on it.
+        if (args.Contains("--bar") && layout.Screens.FirstOrDefault(s => s.Visible) is { } first)
+        {
+            var bar = XrShift.Scene.ButtonBar.Under(first, first.ToPanel(1920, 1080, optics));
+            scene.SetBar(false, true, bar.YawDeg, bar.PitchDeg, Pictures.Bar(bar, 4));
+            XrShift.Scene.BarButton lit = bar.Buttons[4];
+            float halfW = MathF.Tan(bar.WidthDeg / 2 * DegToRad), halfH = MathF.Tan(bar.HeightDeg / 2 * DegToRad);
+            var local = new Vector3(((lit.X + lit.Width / 2) / bar.PictureWidth * 2 - 1) * halfW, (1 - (lit.Y + lit.Height / 2) / bar.PictureHeight * 2) * halfH, -1);
+            scene.SetDwell(new DwellView(Vector3.Transform(Vector3.Normalize(local), bar.Rotation), XrShift.Scene.LookPhase.Deciding, 0.5f));
+        }
+        // --card: the start card straight ahead, "Home" lit.
+        if (args.Contains("--card"))
+        {
+            var card = XrShift.Scene.ButtonBar.StartCard(0, 0);
+            scene.SetBar(true, true, 0, 0, Pictures.Bar(card, 1));
+        }
         renderer.Draw(head * trim, optics);
 
         using Bitmap picture = renderer.Capture();

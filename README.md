@@ -2,7 +2,9 @@
 
 **Floating screens for XR glasses on Windows.** Plug in your glasses and your laptop screen, extra monitors and any window you like (Teams, a browser, a film, a game) hang in the air around you, wherever you put them.
 
-It's free and open source. It was built for **XREAL One Pro** glasses with the XREAL Eye camera, and it should work with any glasses in the One series. XrShift is an independent project; it isn't made or endorsed by XREAL.
+It's free and open source. New here? The **[best settings guide](docs/GUIDE.md)** shows how big and how far to set your screens for work, games and films.
+
+It was built for **XREAL One Pro** glasses with the XREAL Eye camera, and it should work with any glasses in the One series. XrShift is an independent project; it isn't made or endorsed by XREAL.
 
 ![XrShift's home page: four ways to use your glasses](docs/images/home.png)
 
@@ -15,7 +17,7 @@ XR glasses are a big private screen you can wear. Out of the box, though, Window
 **Choose how the screens behave.** The button on your glasses picks between two modes, and XrShift notices the change on its own. Each mode keeps its own screens and profiles.
 
 - **Follow:** screens all around you, in every direction. Turn your head and they stay put; keep turning and you'll find the next one.
-- **Stationary:** the glasses use their camera to hold the picture still in the room. Lean in, walk up close, and the screen stays where it is. Place screens on any wall. When you look at one and hold still for a moment, the glasses glide over to it.
+- **Stationary:** the glasses use their camera to hold the picture still in the room. Lean in, walk up close, and the screen stays where it is. Your screens appear in front of you the moment you switch. To move one, look at it and press **Ctrl+Alt+P**, then look where you want it and press **Ctrl+Alt+P** again. When you look at a screen and hold still for a moment, the glasses glide over to it.
 
 ![The room from above: drag a screen onto a wall, in or out for distance](docs/images/stationary.png)
 
@@ -26,15 +28,36 @@ XR glasses are a big private screen you can wear. Out of the box, though, Window
 **Use real windows and real monitors.**
 
 - **Pin a window:** any single window becomes a screen of its own, and it keeps updating even when it's hidden behind other windows.
+- **Throw a window:** look at an empty spot and press **Ctrl+Alt+W**. The window you're working in lands right there as its own screen.
 - **Add a monitor:** add real extra Windows desktops with a free, signed driver from Parsec. XrShift offers to set it up the first time.
 
-**Never lose a screen.** When a screen is out of view, a small arrow at the edge of the glasses points to it and shows its name.
+**Easy on the eyes.** Give any screen a **reading mode**: *Dark* turns white pages dark and keeps the colours (the biggest help for long days of tickets and email), and *Crisp* sharpens small text. A **break reminder** nudges you to rest your eyes.
+
+**A heads-up display.** Press **Ctrl+Alt+I** for a slim strip at the top of your view: the time, your laptop's battery, what's playing, and how busy the PC is.
+
+**Talk to it, or use a controller.** Turn on **voice commands** and say "Shift, recenter", "Shift, hide" or "Shift, move". It uses Windows' own speech recognition, offline, on your PC. With an Xbox-style controller, press **View and Menu together** to open the quick menu in the glasses.
+
+**3D films.** Mark a screen as **3D video** and switch the glasses to their 3D mode: each eye gets its own half of a side-by-side film, and your other screens stand at their real distance.
+
+**A short tour.** The first time you put the glasses on, a few lines in the glasses show you the basics. Settings > Take the tour shows it again.
+
+**Never lose a screen.** When a screen is out of view, a small arrow at the edge of the glasses points to it and shows its name. (Ctrl+Alt+A turns the arrows off.)
+
+**See your keyboard.** An option for Follow mode: look down past your screens and they fade away so you can see your hands and desk. Look up and they're back. It only helps when the glasses' own dimming is set to clear; XrShift can't change the dimming.
 
 ![What the glasses show: the screen in front, arrows to the others](docs/images/glasses.png)
 
-**Use your hands (Stationary mode).** The glasses' camera sees your hand. An open palm moves the pointer and a pinch clicks. Hold your palm still for a moment to open a quick menu with recentre, hide all screens, profiles and more. This is optional and set up from inside the app.
+**Use your hands (Stationary mode).** Point and pinch, the way XR headsets work: raise your hand and a ray comes from it, with a ring where it lands. Pinch thumb and index finger to click (the ring fills as your fingers close), pinch and move to drag, pinch and hold for a right click, and pinch thumb and middle finger to scroll. Pinch a screen's edge to move it around the room, or pinch with both hands and pull apart to resize it. Point your index finger and move it up or down to scroll. A few hand signs do the rest: thumb up for the quick menu, an open palm held still to recentre, both palms for XR Home, and a fist to hide everything (another fist brings it back). If your room is dim, **Hands → Camera in a dim room → Strong** helps the camera see. It runs on your PC with Google's free MediaPipe hand tracker and the glasses' own camera; it's optional and set up from inside the app.
 
 ![Hand gestures page](docs/images/hands.png)
+
+**Controls on every screen.** Look just below a screen and a bar of buttons appears there: Move, Closer, Farther, Smaller, Bigger, Turn, Shape (a pinned window becomes 16:9, 21:9 or 32:9), Hide, and a second row for watching things: play/pause, volume and brightness. Pinch a button, or just look at it (below). Look away and the bar goes. **Lock screens** in the quick menu keeps everything exactly where it is.
+
+**Click with your head alone.** Turn on **Look to click** (Hands page, the quick menu, or **Ctrl+Alt+D**) and you don't need your hands at all: look at something and hold still. A cyan ring fills, then an orange one. Stay still and it clicks; move your head during the orange ring and it drags instead, until you hold still again. It's handy when your hands are full or the light is too poor for the camera. Turn it off while you read, or it will click wherever you rest your eyes.
+
+**XR Home.** A home screen in the room, like the one on XR glasses' own devices: your open windows as big tiles on a panel in front of you. Point and pinch a tile (or look at it and press **Ctrl+Alt+Enter**) and that window comes into the room as a screen of its own. Your usual screens wait in their own profile, and "Leave Home" takes you back. Start it from the Home page or with Ctrl+Alt+Enter.
+
+**Record what you see.** Press **Ctrl+Alt+R** (or **Settings → Record a clip**) and XrShift saves up to a minute of exactly what the glasses show as a video in your Videos folder. It's handy for showing someone what this is like, or for a bug report.
 
 **Play games.**
 
@@ -79,10 +102,16 @@ These work from any program.
 | Ctrl+Alt+0 | Recentre: the way you face now becomes straight ahead |
 | Ctrl+Alt+L | Look to point: off, jump, follow |
 | Ctrl+Alt+M | Bring the mouse to where you're looking |
-| Ctrl+Alt+P | Pick up the screen you're looking at; press again to set it down |
+| Ctrl+Alt+P | Move the screen you're looking at: press, look where you want it, press again |
+| Ctrl+Alt+I | Heads-up info on or off |
 | Ctrl+Alt+PgUp / PgDn | Everything bigger or smaller |
 | Ctrl+Alt+B | Hide all screens for a moment |
+| Ctrl+Alt+A | Arrows to other screens on or off |
+| Ctrl+Alt+W | Throw the window you're using to where you're looking |
+| Ctrl+Alt+R | Record a clip of what the glasses show (again to stop) |
+| Ctrl+Alt+Enter | XR Home: open it, pick the tile you look at, or bring the panel back |
 | Ctrl+Alt+K | Hand gestures on or off |
+| Ctrl+Alt+D | Look to click on or off |
 | Ctrl+Alt+G | Plain screen |
 | Ctrl+Alt+V | VR mode on or off |
 | Ctrl+Alt+1 to 4 | Switch profile |
@@ -93,6 +122,8 @@ These work from any program.
 - XrShift sends nothing over the internet. It talks to the glasses over their USB cable only.
 - It reads the glasses' motion sensor and, in Stationary mode, their camera picture. The camera picture is used for hand tracking on your PC and is never saved.
 - The only commands it sends to the glasses are "which mode are you in?" and "recentre".
+- Voice commands use Windows' built-in speech recognition on your PC. They're off until you turn them on, and nothing you say leaves the PC.
+- The heads-up strip reads what's playing from Windows' own media controls, on your PC.
 - Setting up hand gestures downloads Google's open-source MediaPipe and its hand model. That's about 390 MB, kept in XrShift's own folder and removed when you uninstall.
 - Settings and a log of the last run stay on your PC, in `%LOCALAPPDATA%\XrShift`.
 
@@ -107,6 +138,8 @@ These work from any program.
 ## Made with AI
 
 XrShift was written by **Claude**, Anthropic's AI model, working as the developer. One person tested every version on their own laptop and glasses, decided what to build, and sent back logs and reports. The design, the code, the measurements and this README all came out of that back-and-forth. If something seems odd, it may well be. Please open an issue.
+
+Several in-glasses ideas (look to click with its two rings, hand signs, the controls under each screen, the start card) came from [XReelOs](https://github.com/SpendinFR/XReelOs) by SpendinFR, an open-source (MIT) shell for the same glasses on Android. Thank you.
 
 ## For developers
 

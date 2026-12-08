@@ -44,10 +44,10 @@ internal static class WindowFinder
             int length = GetWindowTextLength(handle);
             if (length == 0) return true;
             var title = new StringBuilder(length + 1);
-            GetWindowText(handle, title, title.Capacity);
+            _ = GetWindowText(handle, title, title.Capacity);
 
-            GetWindowThreadProcessId(handle, out uint pid);
-            if (pid == self) return true;
+            uint thread = GetWindowThreadProcessId(handle, out uint pid); // "_" is the callback's own parameter here
+            if (thread == 0 || pid == self) return true;
             if (ProgramOf(pid) is not { } program) return true; // gone already
 
             // A minimised window reports a tiny stub of itself; its real size is the one it will come back to.
@@ -135,6 +135,10 @@ internal static class WindowFinder
         return GetCursorInfo(ref info) && (info.Flags & 1 /* showing */) == 0;
     }
 
+    /// <summary>Lets the pointer leave the window a game had shut it in (it does so itself once it loses the keyboard; this is sooner).</summary>
+    public static void FreeCursor() => ClipCursor(IntPtr.Zero);
+
+    [DllImport("user32.dll")] static extern bool ClipCursor(IntPtr rect);
     [StructLayout(LayoutKind.Sequential)]
     struct CURSORINFO { public int Size, Flags; public IntPtr Cursor; public POINT At; }
     [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO info);
@@ -143,8 +147,28 @@ internal static class WindowFinder
     public static string? ProgramOfWindow(IntPtr handle)
     {
         if (handle == IntPtr.Zero) return null;
-        GetWindowThreadProcessId(handle, out uint pid);
+        _ = GetWindowThreadProcessId(handle, out uint pid);
         return pid == 0 ? null : ProgramOf(pid);
+    }
+
+    /// <summary>The program file behind a window (for its icon), or null.</summary>
+    public static string? ExePath(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero) return null;
+        _ = GetWindowThreadProcessId(handle, out uint pid);
+        if (pid == 0) return null;
+        IntPtr process = OpenProcess(0x1000 /* query limited information */, false, pid);
+        if (process == IntPtr.Zero) return null;
+        try
+        {
+            var path = new StringBuilder(1024);
+            int size = path.Capacity;
+            return QueryFullProcessImageName(process, 0, path, ref size) ? path.ToString() : null;
+        }
+        finally
+        {
+            CloseHandle(process);
+        }
     }
 
     static string? ProgramOf(uint pid)
@@ -197,7 +221,7 @@ internal static class WindowFinder
         IntPtr root = GetAncestor(WindowFromPoint(new POINT { X = point.X, Y = point.Y }), 2 /* root */);
         if (root == IntPtr.Zero) return IntPtr.Zero;
         var name = new StringBuilder(64);
-        GetClassName(root, name, name.Capacity);
+        _ = GetClassName(root, name, name.Capacity);
         return name.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" ? IntPtr.Zero : root;
     }
 
@@ -210,6 +234,13 @@ internal static class WindowFinder
         if (handle == IntPtr.Zero) handle = GetShellWindow();
         IntPtr front = GetForegroundWindow();
         if (handle == IntPtr.Zero || handle == front) return;
+        // Joining the input of a program that is not answering would leave XrShift waiting on it too (it froze
+        // XrShift while SteamVR was starting, 2026-11-19): then only ask, without borrowing its say.
+        if (IsHungAppWindow(handle) || (front != IntPtr.Zero && IsHungAppWindow(front)))
+        {
+            SetForegroundWindow(handle);
+            return;
+        }
         uint mine = GetCurrentThreadId(), theirs = front == IntPtr.Zero ? 0 : GetWindowThreadProcessId(front, out _);
         bool joined = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true);
         try
@@ -293,6 +324,41 @@ internal static class WindowFinder
             0x0001 /* keep size */ | 0x0004 /* keep z-order */ | 0x0010 /* do not activate */);
     }
 
+    /// <summary>
+    /// No part of the window can be seen on a real screen: other windows (or the taskbar) cover all of it. This is
+    /// when Teams, Chrome and the like stop drawing. Checked on a grid of points; <paramref name="ignore"/> (the
+    /// glasses' picture) does not count as a real screen.
+    /// </summary>
+    public static bool FullyCovered(IntPtr handle, System.Drawing.Rectangle ignore)
+    {
+        if (Bounds(handle) is not { } b || b.Width < 2 || b.Height < 2) return false;
+        Screen[] screens = Screen.AllScreens;
+        for (int i = 0; i < 7; i++)
+            for (int j = 0; j < 5; j++)
+            {
+                var p = new System.Drawing.Point(b.Left + (int)((i + 0.5) * b.Width / 7), b.Top + (int)((j + 0.5) * b.Height / 5));
+                if (ignore.Contains(p) || !screens.Any(s => s.Bounds.Contains(p))) continue;
+                if (GetAncestor(WindowFromPoint(new POINT { X = p.X, Y = p.Y }), 2 /* root */) == handle) return false;
+            }
+        return true;
+    }
+
+    /// <summary>Gives what is drawn of a window (without the invisible border) a new size, keeping its top-left corner.</summary>
+    public static bool Resize(IntPtr handle, int width, int height)
+    {
+        if (Bounds(handle) is not { } b || !GetWindowRect(handle, out RECT outer)) return false;
+        int extraW = outer.Right - outer.Left - b.Width, extraH = outer.Bottom - outer.Top - b.Height;
+        return SetWindowPos(handle, IntPtr.Zero, 0, 0, width + extraW, height + extraH, 0x0002 /* keep place */ | 0x0004 /* keep z-order */ | 0x0010 /* do not activate */);
+    }
+
+    /// <summary>Moves a window so that what is drawn of it (without the invisible border) starts at <paramref name="drawn"/>, keeping its size.</summary>
+    public static bool MoveTo(IntPtr handle, System.Drawing.Point drawn)
+    {
+        if (Bounds(handle) is not { } b || !GetWindowRect(handle, out RECT outer)) return false;
+        int dx = drawn.X - b.X, dy = drawn.Y - b.Y;
+        return SetWindowPos(handle, IntPtr.Zero, outer.Left + dx, outer.Top + dy, 0, 0, 0x0001 /* keep size */ | 0x0004 /* keep z-order */ | 0x0010 /* do not activate */);
+    }
+
     /// <summary>True while a window is shrunk to the taskbar. Windows stops drawing it then, so a copy of it freezes.</summary>
     public static bool Minimized(IntPtr handle) => IsIconic(handle);
 
@@ -339,6 +405,11 @@ internal static class WindowFinder
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr handle);
     [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr handle);
+
+    /// <summary>A window that covers a whole monitor, as a game does (full screen or borderless).</summary>
+    public static bool CoversAMonitor(IntPtr handle) =>
+        Bounds(handle) is { } r && Screen.AllScreens.Any(s => s.Bounds == r);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT point);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr handle, uint which);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr handle, StringBuilder name, int capacity);

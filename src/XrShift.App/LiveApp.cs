@@ -32,9 +32,26 @@ internal static class LiveApp
         public volatile float HeldYaw, HeldPitch;
         /// <summary>The hand quick menu's buttons while it is open (null when closed), and the lit one.</summary>
         public volatile string[]? MenuItems;
+        /// <summary>A hand's ray and cursor to draw (aim and pinch), or null.</summary>
+        public volatile AimView? Aim;
+        /// <summary>XR Home's panel: shown or not, which way it faces, and a new picture for it (taken by the drawing thread).</summary>
+        public volatile bool HomeVisible;
+        public volatile float HomeYaw, HomePitch;
+        public Bitmap? HomePicture;
+        /// <summary>The controls bar under a screen and the start card: shown or not, which way they face, and new pictures (taken by the drawing thread).</summary>
+        public volatile bool BarVisible, CardVisible;
+        public volatile float BarYaw, BarPitch, CardYaw, CardPitch;
+        public Bitmap? BarPicture, CardPicture;
+        /// <summary>Look to click's mark where you look, or null.</summary>
+        public volatile DwellView? Dwell;
         public volatile int MenuHighlight;
         /// <summary>Pictures per second from each copied screen, measured on the drawing thread.</summary>
         public volatile string CaptureRates = "";
+        /// <summary>The heads-up strip: shown or not, and a new picture for it (taken by the drawing thread).</summary>
+        public volatile bool HudVisible;
+        public Bitmap? HudPicture;
+        /// <summary>The quick menu is open from a game controller (shown even with hand gestures off).</summary>
+        public volatile bool PadMenu;
     }
 
     static bool s_unplugged;
@@ -59,6 +76,19 @@ internal static class LiveApp
         s_windowError ??= e;
         Application.ExitThread();
     }
+
+    /// <summary>
+    /// Routes errors from windows and timers to <see cref="WindowError"/>. Must be called before every message
+    /// loop: Windows Forms keeps this per loop, and forgets it when a loop ends, so without it every session after
+    /// the first (after an unplug, say) showed Windows' own "Continue / Quit" box and logged nothing.
+    /// </summary>
+    public static void CatchWindowErrors()
+    {
+        Application.ThreadException -= OnThreadException;
+        Application.ThreadException += OnThreadException;
+    }
+
+    static void OnThreadException(object? sender, System.Threading.ThreadExceptionEventArgs e) => WindowError(e.Exception);
 
     static void ThrowWindowError()
     {
@@ -125,7 +155,23 @@ internal static class LiveApp
         var crashes = new List<DateTime>();
         while (true)
         {
-            if (!once && !GlassesReady() && !WaitForGlasses(args)) return 0;
+            bool ready;
+            try
+            {
+                ready = once || GlassesReady() || WaitForGlasses(args);
+            }
+            catch (Exception e) when (!once)
+            {
+                // An error while waiting (the tray icon, a timer): note it and keep waiting.
+                Log.Line("Waiting for the glasses stopped because of an error:");
+                Log.Line(e.ToString());
+                crashes.Add(DateTime.Now);
+                crashes.RemoveAll(t => DateTime.Now - t > TimeSpan.FromMinutes(2));
+                if (crashes.Count >= 3) throw;
+                Thread.Sleep(3000);
+                continue;
+            }
+            if (!ready) return 0;
             s_unplugged = false;
             s_live = !once;
             KeepWindowsOnRealScreens("Start");
@@ -191,7 +237,28 @@ internal static class LiveApp
     }
 
     /// <summary>The glasses are plugged in and Windows gives them a screen of their own (Extend, not Duplicate).</summary>
-    static bool GlassesReady() => Displays.List().Any(d => d.IsGlasses && !d.Mirrored) || DirectDisplay.GlassesOffDesktop();
+    /// <summary>
+    /// XR Home is a place you go to, not where a mode starts: a workspace saved or loaded while in its "Home"
+    /// profile opens on the profile in use before it (or the first other one).
+    /// </summary>
+    static Workspace OutOfHome(Workspace w, int backTo = -1)
+    {
+        static bool IsHome(Profile p) => string.Equals(p.Name, "Home", StringComparison.OrdinalIgnoreCase);
+        if (!IsHome(w.Current)) return w;
+        if (backTo >= 0 && backTo < w.Profiles.Count && !IsHome(w.Profiles[backTo])) return w.Select(backTo);
+        int other = w.Profiles.ToList().FindIndex(p => !IsHome(p));
+        return other >= 0 ? w.Select(other) : w;
+    }
+
+    static bool GlassesReady() => Displays.List().Any(d => d.IsGlasses && !d.Mirrored) || (!s_heldOffDesktop && DirectDisplay.GlassesOffDesktop());
+
+    /// <summary>
+    /// The glasses are plugged in but kept off the Windows desktop where XrShift cannot drive them: SteamVR's
+    /// "direct display mode" does this (2026-11-28). Until they are back on the desktop, waiting does not end for them.
+    /// </summary>
+    static bool s_heldOffDesktop;
+    const string HeldOffDesktopHelp = "SteamVR is holding the glasses for its direct display mode, so Windows (and XrShift) can't use them. " +
+        "Open SteamVR, then Settings > Developer > Disable Direct Display Mode. Or plug the glasses into the other USB-C port.";
 
     /// <summary>Sits in the tray until the glasses are ready to use. False if the user chose to quit instead.</summary>
     static bool WaitForGlasses(string[] args)
@@ -202,15 +269,16 @@ internal static class LiveApp
         Cleanup(args);
         bool quit = false, asked = false;
         using var context = new ApplicationContext();
-        using var tray = new NotifyIcon { Icon = AppIcon.Value, Text = "XrShift: waiting for the glasses", Visible = true };
+        using var tray = new NotifyIcon { Icon = AppIcon.Value, Text = s_heldOffDesktop ? "XrShift: SteamVR is holding the glasses" : "XrShift: waiting for the glasses", Visible = true };
         // Menus are disposed with the loop: a menu left alive keeps listening for Windows' display messages
         // through a loop that has ended, which is what crashed the next session.
         using var menu = new ContextMenuStrip();
         menu.Items.Add(new ToolStripMenuItem("Waiting for the glasses...") { Enabled = false });
-        menu.Items.Add("Quit", null, (_, _) => { quit = true; context.ExitThread(); });
+        menu.Items.Add("Quit", null, (_, _) => { quit = true; Log.Line("Quit from the tray while waiting for the glasses."); context.ExitThread(); });
         tray.ContextMenuStrip = menu;
         // Say plainly that XrShift is still here, waiting, and how to quit it.
-        tray.ShowBalloonTip(6000, "XrShift is waiting for your glasses", "Plug them in and your screens come up. To quit, right-click the XrShift icon by the clock.", ToolTipIcon.Info);
+        if (s_heldOffDesktop) tray.ShowBalloonTip(15000, "XrShift can't reach your glasses", HeldOffDesktopHelp, ToolTipIcon.Warning);
+        else tray.ShowBalloonTip(6000, "XrShift is waiting for your glasses", "Plug them in and your screens come up. To quit, right-click the XrShift icon by the clock.", ToolTipIcon.Info);
         var invoker = new Control();
         invoker.CreateControl();
         s_show = () => invoker.BeginInvoke(() => tray.ShowBalloonTip(4000, "XrShift", "XrShift is already running. It brings your screens up when the glasses are plugged in.", ToolTipIcon.Info));
@@ -218,7 +286,7 @@ internal static class LiveApp
         timer.Tick += (_, _) =>
         {
             List<DisplayInfo> now = Displays.List();
-            if (now.Any(d => d.IsGlasses && !d.Mirrored) || DirectDisplay.GlassesOffDesktop())
+            if (now.Any(d => d.IsGlasses && !d.Mirrored) || (!s_heldOffDesktop && DirectDisplay.GlassesOffDesktop()))
             {
                 context.ExitThread();
                 return;
@@ -250,6 +318,7 @@ internal static class LiveApp
             timer.Start();
         };
         timer.Start();
+        CatchWindowErrors();
         Application.Run(context);
         ThrowWindowError();
         timer.Stop();
@@ -275,6 +344,9 @@ internal static class LiveApp
         var clock = Stopwatch.StartNew();
         object gate = new();
         bool recenter = false;
+        Action recentre = () => { lock (gate) recenter = true; }; // becomes Recentre() once everything it needs exists
+        int recentres = 0, setDowns = 0, modeSwitches = 0; // for the first-run tour
+        (int Recentres, int SetDowns, int Switches) tourFrom = (0, 0, 0);
         double overlayUntil = 12;
 
         // ---- where the scene goes ----------------------------------------------------------
@@ -295,6 +367,14 @@ internal static class LiveApp
         if (direct)
             target = new DisplayInfo("direct:glasses", "", [directOut!.Name], new Rectangle(-30000, -30000, 64, 64), false, directOut.RefreshHz);
         bool fullScreen = !args.Contains("--window") && target is not null;
+        if (target is null && s_live && !args.Contains("--window") && Program.Option(args, "--monitor") is null)
+        {
+            // Off the desktop and out of reach: say why and wait for them, rather than open a window nobody wanted.
+            s_heldOffDesktop = s_unplugged = true;
+            Log.Line("The glasses are plugged in but kept off the Windows desktop, out of XrShift's reach. " + HeldOffDesktopHelp);
+            return 0;
+        }
+        if (target is { IsGlasses: true }) s_heldOffDesktop = false;
 
         Rectangle area;
         if (fullScreen)
@@ -325,7 +405,6 @@ internal static class LiveApp
         // from head pose to screen with none, about 20 with one, about 33 with three) and strand windows on
         // screens nobody can see.
         bool manageMonitors = fullScreen && !args.Contains("--keep-monitors");
-        bool adding = false;        // the user just asked for one more virtual monitor
         string? removing = null;    // id of the screen the user asked to remove along with its virtual monitor
         // Stationary: the glasses are in their own stationary (Anchor) mode and hold their picture still in the room;
         // XrShift then keeps its head still and shows a separate set of profiles, arranged to fit in that picture.
@@ -341,11 +420,35 @@ internal static class LiveApp
                 ? (layoutEmpty() ? sources.Where(d => d.Primary).Take(1).ToList() : sources.Where(VirtualMonitors.IsVirtual).ToList())
                 // Every extra monitor that exists gets a screen, so none sits on the desktop unseen.
                 : sources.ToList();
+        // On a switch of mode or profile: an extra monitor made for the other one gets no screen here (it is
+        // removed straight after), so switching back and forth never adds monitors.
+        IReadOnlyList<DisplayInfo> AddableFor(Layout target) =>
+            AutoAddable().Where(d => !VirtualMonitors.IsVirtual(d) ||
+                target.Screens.Any(s => string.Equals(s.DisplayName, d.Id, StringComparison.OrdinalIgnoreCase))).ToList();
 
-        Workspace workspace = LayoutStore.Load() ?? new Workspace();
+        Workspace workspace = OutOfHome(LayoutStore.Load() ?? new Workspace());
         layoutEmpty = () => workspace.Current.Layout.Screens.Count == 0;
         Layout layout = LayoutStore.WithScreensFor(workspace.Current.Layout, AutoAddable(), OpticsFor(view));
         bool statusPinned = false, gameMode = false;
+        // XR Home (see EnterHome): the launcher panel and what is on it.
+        const string HomeName = "Home";
+        HomePanel? homePanel = null;
+        List<WindowInfo> homeWindows = [];
+        List<InstalledApps.App> homeApps = [];
+        // An app opened from Home: its window comes into the room where the panel was, once it appears.
+        (InstalledApps.App App, HashSet<IntPtr> Before, double Since, float Yaw, float Pitch)? opening = null;
+        int homeHighlight = -1, homeBackTo = 0;
+        double homeAimedAt = -10;
+        string homeShownKey = "";
+        var homeIcons = new Dictionary<string, Bitmap?>(StringComparer.OrdinalIgnoreCase);
+        Action<HomeTile> pickHomeTile = _ => { }; // set once XR Home is set up below; hands reach it through this
+        // The in-glasses controls (see "In-glasses controls" below), reached from the hand code through these.
+        Func<Vector3, Vector3, HandRay, Vector3, bool> barTakesRay = (_, _, _, _) => false;
+        Action<HandSign> onSign = _ => { };
+        Action afterSetDown = () => { };
+        // Pinned windows parked at the edge beside the glasses to keep drawing (see KeepPinnedWindowsDrawing).
+        var parkedFrom = new Dictionary<IntPtr, Point>(); // where the wearer had a parked window
+        var usedUntil = new Dictionary<IntPtr, double>();
         bool dirty = !ReferenceEquals(layout, workspace.Current.Layout);
         workspace = workspace.WithLayout(layout);
 
@@ -368,11 +471,14 @@ internal static class LiveApp
         // VR mode: every reading also goes to XrShift's SteamVR driver, a little ahead in time to cover SteamVR's
         // own drawing (see VrBridge).
         VrBridge? vrBridge = null;
+        VrWindow? vrWindow = null; // shows SteamVR's frames on the glasses
         bool vrMode = false;
+        // SteamVR's frames shown in XrShift's VR window reach the glasses one refresh later than its own window would.
+        float vrLead = 0.012f;
         link.Sample += s =>
         {
             tracker.Update(s);
-            if (vrBridge is { } vr && tracker.HasPose) vr.Publish(tracker.GetPose(0.012f).Orientation);
+            if (vrBridge is { } vr && tracker.HasPose) vr.Publish(tracker.GetPose(vrLead).Orientation);
         };
         Thread reader = link.Start(cts.Token);
 
@@ -399,6 +505,8 @@ internal static class LiveApp
         if (!direct) presenter.RefreshMs = shownOn.RefreshHz > 1 ? 1000.0 / shownOn.RefreshHz : 0;
         presenter.LeadMs = Math.Clamp(Program.Number(args, "--lead", 0f), 0f, 8f);
         Log.Line($"Drawing {renderer.Width}x{renderer.Height} on {renderer.AdapterName}{(renderer.Software ? " (software renderer: no graphics card took it)" : "")}.");
+        if (renderer.CanStereo && fullScreen)
+            Log.Line(view.Wide3D ? "The glasses are in their 3D mode: drawing a picture per eye." : "The glasses show 3840x1080; 3D drawing is off (Settings).");
         Log.Line($"Profile {workspace.Current.Name}: {layout.Screens.Count} screens ({string.Join(", ", layout.Screens.Select(s => s.Name))}).");
 
         // ---- keys ------------------------------------------------------------------------------
@@ -409,11 +517,11 @@ internal static class LiveApp
         [
             (Keys.Q, "Q"), (Keys.S, "S"), (Keys.H, "H"), (Keys.G, "G"), (Keys.OemOpenBrackets, "["), (Keys.OemCloseBrackets, "]"),
             (Keys.OemMinus, "-"), (Keys.Oemplus, "="), (Keys.D1, "1"), (Keys.D2, "2"), (Keys.D3, "3"), (Keys.D4, "4"),
-            (Keys.M, "M"), (Keys.L, "L"), (Keys.B, "B"), (Keys.PageUp, "PgUp"), (Keys.PageDown, "PgDn"), (Keys.K, "K"), (Keys.P, "P"), (Keys.V, "V"),
+            (Keys.M, "M"), (Keys.L, "L"), (Keys.B, "B"), (Keys.PageUp, "PgUp"), (Keys.PageDown, "PgDn"), (Keys.K, "K"), (Keys.P, "P"), (Keys.V, "V"), (Keys.A, "A"), (Keys.W, "W"), (Keys.R, "R"), (Keys.Enter, "Enter"), (Keys.D, "D"), (Keys.I, "I"),
         ];
         List<string> taken = otherKeys.Where(k => !window.AddHotKey(k.Key)).Select(k => k.Name).ToList();
         string recentreKey = recentreNames.Count > 0 ? $"Ctrl+Alt+{recentreNames[0]}" : "Space";
-        Log.Line($"Keys, from any program: {recentreKey} recentre, Ctrl+Alt+M mouse to where you look, Ctrl+Alt+L look-to-move on/off, Ctrl+Alt+B hide all, Ctrl+Alt+PgUp/PgDn zoom, Ctrl+Alt+K hand gestures, Ctrl+Alt+P pick up / set down a screen, Ctrl+Alt+S settings, Ctrl+Alt+Q quit, Ctrl+Alt+1-4 profiles, Ctrl+Alt+G game mode, Ctrl+Alt+H status line, Ctrl+Alt+[ ] glasses delay, Ctrl+Alt+- = view angle.");
+        Log.Line($"Keys, from any program: {recentreKey} recentre, Ctrl+Alt+M mouse to where you look, Ctrl+Alt+L look-to-move on/off, Ctrl+Alt+B hide all, Ctrl+Alt+A arrows on/off, Ctrl+Alt+W throw the window you use to where you look, Ctrl+Alt+PgUp/PgDn zoom, Ctrl+Alt+K hand gestures, Ctrl+Alt+D look to click, Ctrl+Alt+P pick up / set down a screen, Ctrl+Alt+I heads-up info, Ctrl+Alt+S settings, Ctrl+Alt+Q quit, Ctrl+Alt+1-4 profiles, Ctrl+Alt+G game mode, Ctrl+Alt+H status line, Ctrl+Alt+[ ] glasses delay, Ctrl+Alt+- = view angle.");
         if (taken.Count > 0)
             Log.Line($"Another program already owns Ctrl+Alt+{string.Join(", Ctrl+Alt+", taken)}; those only work with the glasses' window in front.");
 
@@ -428,7 +536,7 @@ internal static class LiveApp
             if (front != IntPtr.Zero && front != settings.Handle && front != window.Handle) inFront = front;
             if (!settings.Visible)
             {
-                Rectangle home = (sources.FirstOrDefault(d => d.Primary) ?? sources.FirstOrDefault() ?? shownOn).Bounds;
+                Rectangle home = (sources.FirstOrDefault(d => d.Primary) ?? (sources.Count > 0 ? sources[0] : shownOn)).Bounds;
                 // Inside the part of the screen the taskbar leaves free: the window is tall on a laptop.
                 Rectangle free = Screen.FromRectangle(home).WorkingArea;
                 settings.Location = new Point(Math.Max(free.Left, free.Right - settings.Width - 40), Math.Max(free.Top, free.Bottom - settings.Height - 16));
@@ -497,10 +605,11 @@ internal static class LiveApp
         {
             if (ReferenceEquals(changed, workspace)) return;
             workspace = changed;
-            layout = LayoutStore.WithScreensFor(workspace.Current.Layout, AutoAddable(), OpticsFor(view));
+            layout = LayoutStore.WithScreensFor(workspace.Current.Layout, AddableFor(workspace.Current.Layout), OpticsFor(view));
             workspace = workspace.WithLayout(layout);
             ShowProfiles();
             settings.SetLayout(layout, sources);
+            settings.SetHomeOn(string.Equals(workspace.Current.Name, HomeName, StringComparison.OrdinalIgnoreCase));
             Touch(showOverlay: true);
             matchVirtual("Profile " + workspace.Current.Name);
         }
@@ -510,13 +619,28 @@ internal static class LiveApp
         settings.ProfileRemoveRequested += () => UseWorkspace(workspace.RemoveCurrent());
         settings.ViewChanged += changed => { view = changed; Touch(showOverlay: true); };
         settings.StatusPinnedChanged += pinned => { statusPinned = pinned; lock (gate) overlayUntil = 0; Publish(); };
-        settings.RecentreRequested += () => { lock (gate) recenter = true; };
+        settings.RecentreRequested += () => recentre();
         settings.QuitRequested += window.Close;
         settings.MouseToGazeRequested += () => PointerToGaze();
         settings.BlankChanged += on => { blank = on; Publish(); };
 
         // Notes what is loading the graphics cards whenever the glasses start dropping frames.
         using var perf = new PerfWatch(() => (presenter.FramesPerSecond, shownOn.RefreshHz, presenter.SlowFrames, presenter.PoseToScreenMs));
+        // The heads-up strip (Ctrl+Alt+I): redrawn once a second, only when what it says has changed.
+        using var hud = new Hud(perf);
+        string hudShown = "";
+        var hudTimer = new System.Windows.Forms.Timer(parts) { Interval = 1000 };
+        hudTimer.Tick += (_, _) =>
+        {
+            shared.HudVisible = view.Hud && !gameMode && !blank;
+            if (!shared.HudVisible) { hudShown = ""; return; }
+            Hud.Reading r = hud.Now();
+            string key = $"{r.Time}|{r.Date}|{r.BatteryPercent}|{r.Charging}|{r.Playing}|{r.Cpu:F0}|{r.Gpu:F0}";
+            if (key == hudShown) return;
+            hudShown = key;
+            Interlocked.Exchange(ref shared.HudPicture, Pictures.Hud(r))?.Dispose();
+        };
+        hudTimer.Start();
         // Where the time goes when frames drop: Windows (wait, hand-over), the app (draw, window thread), or the
         // copied screens themselves updating slowly in Windows (copies per second).
         long worstWindowTicks = 0, windowBeat = Stopwatch.GetTimestamp();
@@ -550,7 +674,7 @@ internal static class LiveApp
         using var tray = new NotifyIcon { Icon = AppIcon.Value, Text = "XrShift", Visible = true };
         using var menu = new ContextMenuStrip();
         menu.Items.Add("Settings", null, (_, _) => ShowSettings());
-        menu.Items.Add($"Recentre ({recentreKey})", null, (_, _) => { lock (gate) recenter = true; });
+        menu.Items.Add($"Recentre ({recentreKey})", null, (_, _) => recentre());
         menu.Items.Add("Plain screen / game mode (Ctrl+Alt+G)", null, (_, _) => setGameMode(!gameMode));
         s_show = () => window.BeginInvoke(ShowSettings);
         menu.Items.Add("Quit", null, (_, _) => window.Close());
@@ -624,13 +748,36 @@ internal static class LiveApp
                 string? why = direct ? "VR mode needs the glasses on the Windows desktop (direct mode is on)."
                     : stationary ? "Switch the glasses to Follow with their button first. In stationary mode they hold one picture still, so a VR game could not follow your head."
                     : !VrBridge.DriverPresent ? "The VR driver is not part of this copy of XrShift yet."
-                    : VrBridge.SteamVrFolder() is null ? "SteamVR is not installed. Install it from Steam, then try again." : null;
+                    : VrBridge.SteamVrFolder() is null ? "SteamVR is not installed. Install it from Steam, then try again."
+                    // SteamVR reads where the glasses are and gets the head tracking only as it starts, so one already
+                    // running (a VR game started first) would never see them.
+                    : System.Diagnostics.Process.GetProcessesByName("vrserver").Length > 0
+                        ? "SteamVR is already running, so it can't pick up the glasses. Close the VR game and SteamVR first, then turn on VR mode here, and start the game after that."
+                    : null;
                 if (why is null)
                 {
+                    // SteamVR hands its frames to XrShift, and XrShift's VR window shows them on the glasses, drawn by the
+                    // card fit for games whichever port the glasses are on. Without such a card, SteamVR shows the
+                    // game in a window of its own.
+                    long game = 0;
+                    try { game = Renderer.GameAdapterLuid(); } catch (SharpGen.Runtime.SharpGenException) { }
                     SetGameMode(true);
                     try { vrBridge ??= new VrBridge(); }
                     catch (IOException e) { why = "Could not share the head tracking with SteamVR: " + e.Message; }
-                    why ??= VrBridge.Start(area, shownOn.RefreshHz, view.FovDeg);
+                    // Steady: the game at half the glasses' rate, each frame shown twice (see ViewSettings.VrSteady).
+                    double displayHz = Math.Max(shownOn.RefreshHz, 30);
+                    double gameHz = view.VrSteady && game != 0 && displayHz >= 100 ? displayHz / 2 : displayHz;
+                    // The head's direction is read as the game starts a frame; it reaches the glasses a game frame
+                    // and a refresh later, plus the glasses' own few milliseconds.
+                    vrLead = game != 0 ? (float)(1.0 / gameHz + 1.0 / displayHz + 0.004) : 0.012f;
+                    Log.Line($"VR mode: the game runs at {gameHz:F0} frames a second; head direction {vrLead * 1000:F0} ms ahead.");
+                    why ??= VrBridge.Start(area, gameHz, view.FovDeg, game != 0 ? game : null);
+                    if (why is null && game != 0)
+                    {
+                        vrWindow?.Close();
+                        vrWindow = new VrWindow(area, vrBridge!, game);
+                        vrWindow.Show();
+                    }
                     if (why is not null) SetGameMode(false);
                 }
                 if (why is not null)
@@ -641,11 +788,16 @@ internal static class LiveApp
                     return;
                 }
                 vrMode = true;
-                settings.Hide(); // nothing of XrShift's should hold the keyboard or the controller during a game
+                // Nothing of XrShift's should hold the keyboard or the controller during a game, but it must not look
+                // as if it closed either: it goes to the taskbar, and says what to do next.
+                settings.WindowState = FormWindowState.Minimized;
+                tray.ShowBalloonTip(8000, "XrShift: VR mode is on", "Now start your VR game from Steam. XrShift hands the game the controller by itself; no need to click on it. Ctrl+Alt+V ends VR mode.", ToolTipIcon.Info);
             }
             else
             {
                 vrMode = false;
+                vrWindow?.Close();
+                vrWindow = null;
                 SetGameMode(false);
                 Log.Line("VR mode off.");
             }
@@ -658,7 +810,7 @@ internal static class LiveApp
         // While one of them has held the focus for a moment, it is handed back to the program that had it last.
         string[] steamVrPrograms = ["vrcompositor", "vrmonitor", "vrserver", "vrwebhelper", "vrdashboard", "steamvr_room_setup", "vrstartup"];
         string[] neverAGame = ["XrShift", "explorer", "steam", "steamwebhelper", "ShellExperienceHost", "SearchHost", "StartMenuExperienceHost", "TextInputHost"];
-        double stolenSince = -1;
+        double stolenSince = -1, lastHandBack = -100;
         var vrFocusTimer = new System.Windows.Forms.Timer(parts) { Interval = 500 };
         vrFocusTimer.Tick += (_, _) =>
         {
@@ -668,16 +820,30 @@ internal static class LiveApp
             double time = clock.Elapsed.TotalSeconds;
             if (!stolen) { stolenSince = -1; return; }
             if (stolenSince < 0) { stolenSince = time; return; }
-            if (time - stolenSince < 1.5) return;
+            if (time - stolenSince < 1.5 || time - lastHandBack < 4) return;
+            // Room Setup and the first-run questions need the keyboard and mouse: leave them be.
+            if (string.Equals(owner, "steamvr_room_setup", StringComparison.OrdinalIgnoreCase)) return;
             stolenSince = -1;
-            WindowInfo? game = WindowFinder.List().FirstOrDefault(w =>
-                !steamVrPrograms.Contains(w.Program, StringComparer.OrdinalIgnoreCase) && !neverAGame.Contains(w.Program, StringComparer.OrdinalIgnoreCase));
-            if (game is null) return;
-            WindowFinder.Activate(game.Handle);
-            Log.Line($"VR mode: {owner} had the focus; gave it back to {game.Program} so the controller reaches the game.");
+            // Only a window filling a monitor counts as the game. Anything else (a chat app, a browser) is not
+            // what the controller is for, and taking the focus from SteamVR for it keeps the game from starting.
+            // The game is the program SteamVR is showing (from its own log); failing that, a window filling a monitor.
+            // Anything else (a chat app, a browser) is not what the controller is for.
+            IntPtr gameWindow = VrBridge.SceneWindow();
+            string gameName = gameWindow != IntPtr.Zero ? WindowFinder.ProgramOfWindow(gameWindow) ?? "the game" : "";
+            if (gameWindow == IntPtr.Zero && WindowFinder.List().FirstOrDefault(w =>
+                    !steamVrPrograms.Contains(w.Program, StringComparer.OrdinalIgnoreCase) && !neverAGame.Contains(w.Program, StringComparer.OrdinalIgnoreCase)
+                    && WindowFinder.CoversAMonitor(w.Handle)) is { } full)
+            {
+                gameWindow = full.Handle;
+                gameName = full.Program;
+            }
+            if (gameWindow == IntPtr.Zero) return;
+            lastHandBack = time;
+            WindowFinder.Activate(gameWindow);
+            Log.Line($"VR mode: {owner} had the focus; gave it to {gameName} so the controller reaches the game.");
         };
         vrFocusTimer.Start();
-        setGameMode = SetGameMode;
+        setGameMode = on => SetGameMode(on);
 
         // ---- virtual monitors: real extra desktops made by the Virtual Display Driver ------------------------
         void ShowVirtual()
@@ -719,7 +885,6 @@ internal static class LiveApp
                 settings.SetVirtualNote($"{VirtualMonitors.Max} is the most");
                 return;
             }
-            adding = true;
             SetVirtualCount(have + 1, "Add monitor");
         };
 
@@ -727,23 +892,27 @@ internal static class LiveApp
         void MatchVirtualCount(string why)
         {
             if (!manageMonitors || gameMode || !VirtualMonitors.Installed) return;
+            // XR Home shows windows, never whole monitors: it keeps the monitors there are. (It once asked for 4
+            // because hidden screens of an old profile came along: a 10 s freeze and twice the delay, 2026-11-30.)
+            if (string.Equals(workspace.Current.Name, HomeName, StringComparison.OrdinalIgnoreCase)) return;
             int needed = VirtualMonitors.Needed(layout), have = VirtualMonitors.Count() ?? 0;
-            // Switching between stationary and follow never takes monitors away: the windows on them would be
-            // thrown back onto the laptop screen. Only fewer screens needed at start, or a removal, reduces them.
-            if (why.EndsWith(" mode", StringComparison.Ordinal) && needed < have) return;
+            // Each mode has exactly the monitors its own screens use. (Keeping a monitor made for the other mode
+            // gave it a screen here too, so every switch added one more; 2026-11-18.) Windows moves any window on a
+            // monitor that goes to the main screen.
             if (needed != have) SetVirtualCount(needed, why);
         }
         matchVirtual = MatchVirtualCount;
         MatchVirtualCount("Start");
         Func<Layout, Layout, Layout> placeNewAtGaze = (_, after) => after;
         Action putSelectedHere = () => { };
-        settings.WindowPinRequested += window =>
+        // Pins a window as a screen of its own; if it already is one, just selects it. Returns the screen.
+        ScreenSpec PinWindow(WindowInfo window)
         {
             string source = ScreenSpec.WindowSource(window.Program, window.Title);
             if (layout.Screens.FirstOrDefault(s => string.Equals(s.Source, source, StringComparison.OrdinalIgnoreCase)) is { } already)
             {
                 settings.Select(already.Id);
-                return;
+                return already;
             }
             WindowFinder.Restore(window.Handle); // Windows does not draw a minimised window, so there would be nothing to show
             ScreenSpec spec = layout.PlaceNew(WindowFinder.FriendlyName(window.Program), source, window.Width, window.Height, OpticsFor(view));
@@ -755,7 +924,9 @@ internal static class LiveApp
             settings.Select(spec.Id);
             Log.Line($"Pinned a window of {window.Program} as screen '{spec.Name}'.");
             Touch();
-        };
+            return layout.Find(spec.Id) ?? spec;
+        }
+        settings.WindowPinRequested += window => PinWindow(window);
         settings.MonitorRemoveRequested += id =>
         {
             int have = VirtualMonitors.Count() ?? 0;
@@ -771,7 +942,7 @@ internal static class LiveApp
         {
             if (!tracker.HasPose || gameMode) return null;
             Quaternion trim = Quaternion.CreateFromYawPitchRoll(0, -view.LevelDeg * DegToRad, view.RollDeg * DegToRad);
-            Quaternion drift = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -shared.FollowYaw);
+            Quaternion drift = stationary ? Quaternion.Identity : Quaternion.CreateFromAxisAngle(Vector3.UnitY, -shared.FollowYaw);
             Vector3 gaze = Vector3.Transform(-Vector3.UnitZ, drift * tracker.GetPose().Orientation * trim);
             DisplayOptics optics = OpticsFor(view);
 
@@ -824,7 +995,8 @@ internal static class LiveApp
         // front as well, or the pointer would land on whatever happens to cover it on the real desktop.
         void PointerToGaze()
         {
-            if (FindGaze() is not { } hit) return;
+            if (FindGaze() is not { } found) return;
+            var hit = Unparked(found);
             PlacePointer(hit.Point);
             if (hit.Window != IntPtr.Zero) WindowFinder.Activate(hit.Window);
         }
@@ -840,6 +1012,8 @@ internal static class LiveApp
         double handMovedAt = -10, gazeSince = 0;
         string? gazeOn = null, focusedOn = null;
         (string Id, Point At)? handAnchor = null;
+        IntPtr leftGame = IntPtr.Zero; // the game let go of by looking at another screen
+        bool toldLeftGame = false;
 
         void PlacePointer(Point p)
         {
@@ -862,12 +1036,36 @@ internal static class LiveApp
             if (now != pointerSeen && now != pointerPlaced) handMovedAt = time;
             pointerSeen = now;
 
-            // A game that has taken the mouse (pointer hidden while you play) is left alone: moving the pointer would
-            // turn its camera. Look-to-point carries on as soon as the pointer shows again (a menu, a pause, Alt+Tab).
+            // A game that has taken the mouse (pointer hidden while you play): while you look at the game's own
+            // screen it is left alone, as moving the pointer would turn its camera. Rest your eyes on another screen
+            // and the game is let go of: that screen's window gets the keyboard and the pointer appears where you
+            // look. Look back at the game and it gets the keyboard back (see BackToGame).
             if (WindowFinder.MouseTakenByProgram())
             {
-                gazeOn = null;
                 handAnchor = null;
+                if (!slowTick) return;
+                IntPtr game = WindowFinder.Foreground();
+                // Windows also hides the pointer while you type; only a window filling a monitor is a game.
+                if (!view.LookPointer || gameMode || blank || shared.HoldHead || game == IntPtr.Zero || !WindowFinder.CoversAMonitor(game)
+                    || FindGaze() is not { Miss: < 1e-4f } away || OnScreenOf(away, game))
+                {
+                    gazeOn = null;
+                    return;
+                }
+                if (away.Id != gazeOn)
+                {
+                    gazeOn = away.Id;
+                    gazeSince = time;
+                    return;
+                }
+                if (time - gazeSince < 0.4 || (Control.MouseButtons & (MouseButtons.Left | MouseButtons.Right | MouseButtons.Middle)) != 0) return;
+                leftGame = game;
+                WindowFinder.Activate(away.Window != IntPtr.Zero ? away.Window : WindowFinder.TopLevelAt(away.Point));
+                WindowFinder.FreeCursor();
+                PlacePointer(away.Point);
+                focusedOn = away.Id;
+                if (!toldLeftGame) Log.Line("Look to point: left a game for the screen looked at.");
+                toldLeftGame = true;
                 return;
             }
             if (!view.LookPointer || gameMode || blank || shared.HoldHead)
@@ -899,8 +1097,10 @@ internal static class LiveApp
                 if (handAnchor is { } anchor && anchor.Id == hit.Id &&
                     Math.Abs(anchor.At.X - hit.Point.X) + Math.Abs(anchor.At.Y - hit.Point.Y) < 60) return;
                 handAnchor = null;
+                hit = Unparked(hit);
                 if (Math.Abs(now.X - hit.Point.X) + Math.Abs(now.Y - hit.Point.Y) > 2) PlacePointer(hit.Point);
                 FocusOn(hit);
+                BackToGame(hit);
                 return;
             }
 
@@ -909,8 +1109,30 @@ internal static class LiveApp
                 if (hit.Area.Contains(now)) focusedOn = hit.Id;
                 return;
             }
+            hit = Unparked(hit);
             PlacePointer(hit.Point);
             FocusOn(hit);
+            BackToGame(hit);
+        }
+
+        // Whether a screen looked at is the one a window is on.
+        bool OnScreenOf((string Id, Point Point, Rectangle Area, IntPtr Window, float Miss) hit, IntPtr window)
+        {
+            if (hit.Window == window) return true;
+            if (hit.Window != IntPtr.Zero || WindowFinder.Bounds(window) is not { } r) return false;
+            var middle = new Point(r.Left + r.Width / 2, r.Top + r.Height / 2);
+            // A game on the glasses' own picture is not on any screen: never pull away from it.
+            return hit.Area.Contains(middle) || (fullScreen && area.Contains(middle));
+        }
+
+        // The game left by looking away gets the keyboard back once you look at its screen again.
+        void BackToGame((string Id, Point Point, Rectangle Area, IntPtr Window, float Miss) hit)
+        {
+            if (leftGame == IntPtr.Zero) return;
+            if (!WindowFinder.StillOpen(leftGame)) { leftGame = IntPtr.Zero; return; }
+            if (!OnScreenOf(hit, leftGame)) return;
+            if (WindowFinder.Foreground() != leftGame) WindowFinder.Activate(leftGame);
+            leftGame = IntPtr.Zero;
         }
 
         // Pick up and set down: look at a screen and press Ctrl+Alt+P. It then rides along with your view, keeping
@@ -924,13 +1146,60 @@ internal static class LiveApp
         // Where the middle of the view points, in the layout's own degrees (yaw + = left, pitch + = up).
         (float Yaw, float Pitch)? GazeAngles()
         {
-            if (!tracker.HasPose || gameMode || shared.HoldHead) return null;
+            if (!tracker.HasPose || gameMode) return null;
             Quaternion trim = Quaternion.CreateFromYawPitchRoll(0, -view.LevelDeg * DegToRad, view.RollDeg * DegToRad);
-            Quaternion drift = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -shared.FollowYaw);
+            Quaternion drift = stationary ? Quaternion.Identity : Quaternion.CreateFromAxisAngle(Vector3.UnitY, -shared.FollowYaw);
             Vector3 g = Vector3.Normalize(Vector3.Transform(-Vector3.UnitZ, drift * tracker.GetPose().Orientation * trim));
             float zoom = view.Zoom > 0.01f ? view.Zoom : 1f;
             return (MathF.Atan2(-g.X, -g.Z) / DegToRad / zoom, MathF.Asin(Math.Clamp(g.Y, -1f, 1f)) / DegToRad / zoom);
         }
+
+        // Recording a clip of what the glasses show (Ctrl+Alt+R): for showing people what XrShift is like.
+        ClipRecorder? clip = null;
+        void ToggleClip()
+        {
+            if (clip is { } running)
+            {
+                if (!running.Stopping) { running.Stop(); Notice("Saving the clip...", 2); }
+                return;
+            }
+            if (gameMode || direct)
+            {
+                Notice("Recording works while XrShift is drawing the glasses (not in plain screen or VR)", 3);
+                return;
+            }
+            ClipRecorder made;
+            try { made = new ClipRecorder(renderer.Device, renderer.Width, renderer.Height, args.Contains("--record") ? Program.Option(args, "--record")! : ClipRecorder.NewFilePath()); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SharpGen.Runtime.SharpGenException)
+            {
+                Notice("Could not start recording", 3);
+                Log.Line("Clip: could not start: " + e.Message);
+                return;
+            }
+            made.Finished += (file, info) =>
+            {
+                Log.Line(file is null ? "Clip not saved: " + info : $"Clip saved ({info}).");
+                try
+                {
+                    window.BeginInvoke(() =>
+                    {
+                        if (ReferenceEquals(presenter.Recorder, made)) presenter.Recorder = null;
+                        if (ReferenceEquals(clip, made)) clip = null;
+                        made.Dispose();
+                        Notice(file is null ? "The clip could not be saved" : "Clip saved in Videos, XrShift folder", 4);
+                        settings.SetRecording(false);
+                    });
+                }
+                catch (InvalidOperationException) { }
+            };
+            clip = made;
+            presenter.Recorder = made;
+            settings.SetRecording(true);
+            Notice($"Recording starts now: up to {ClipRecorder.MaxSeconds} s, Ctrl+Alt+R stops it", ClipRecorder.LeadSeconds - 0.3);
+            Log.Line("Clip: recording what the glasses show.");
+        }
+        settings.RecordRequested += () => ToggleClip();
+        if (args.Contains("--record")) ToggleClip();
 
         void Notice(string text, double seconds)
         {
@@ -941,6 +1210,9 @@ internal static class LiveApp
             }
         }
 
+        // A game filling the graphics card makes the screens stutter, and the cure is in the game: say so once.
+        perf.Hogging += (program, _) => Notice($"{program} is using most of the graphics card. Capping its frame rate (60 to 90) keeps your screens smooth", 8);
+
         void SetDown()
         {
             if (carried is null) return;
@@ -949,18 +1221,44 @@ internal static class LiveApp
             settings.SetLayout(layout, sources);
             workspace = workspace.WithLayout(layout);
             Touch();
+            afterSetDown();
             Notice($"{name} set down here", 2);
             Log.Line("Screen set down.");
+            setDowns++;
         }
 
         void PickUpOrSetDown()
         {
-            if (stationary) { putSelectedHere(); return; } // stationary: Ctrl+Alt+P puts a screen where you look
+            if (stationary)
+            {
+                // Stationary: the glasses hold the picture still, so a screen cannot ride along while you turn.
+                // Instead it is two presses: look at a screen and press, then look where you want it and press again.
+                if (carried is not null)
+                {
+                    if (layout.Find(carried) is { } moving && tracker.HasPose)
+                    {
+                        (float y, float p) = HeadDirection();
+                        layout = layout.With(Layout.Clamp(moving with { YawDeg = MathF.IEEERemainder(y, 360f), PitchDeg = p, Visible = true }));
+                        HoldPictureHere();
+                    }
+                    SetDown();
+                    return;
+                }
+                if (!blank && FindGaze() is { Miss: < 0.25f } seen && layout.Find(seen.Id) is { } picked)
+                {
+                    carried = picked.Id;
+                    Notice($"Moving {picked.Name}: look where you want it, then Ctrl+Alt+P", 600);
+                    Log.Line("Screen picked up (stationary).");
+                    return;
+                }
+                putSelectedHere(); // not looking at a screen: the chosen one (or the last) comes to where you look
+                return;
+            }
             if (carried is not null) { SetDown(); return; }
             if (blank) return;
             if (GazeAngles() is not { } at || FindGaze() is not { Miss: < 0.25f } hit || layout.Find(hit.Id) is not { } spec)
             {
-                Notice(shared.HoldHead ? "In stationary mode, arrange screens in the settings window" : "Look at a screen first, then Ctrl+Alt+P", 3);
+                Notice("Look at a screen first, then Ctrl+Alt+P", 3);
                 return;
             }
             carried = spec.Id;
@@ -973,7 +1271,7 @@ internal static class LiveApp
         var carryTimer = new System.Windows.Forms.Timer(parts) { Interval = 11 };
         carryTimer.Tick += (_, _) =>
         {
-            if (carried is null) return;
+            if (carried is null || stationary) return;
             if (layout.Find(carried) is not { } spec || gameMode) { carried = null; Notice("", 0); return; }
             if (GazeAngles() is not { } at) return;
             float yaw = at.Yaw + carryYaw;
@@ -984,7 +1282,6 @@ internal static class LiveApp
             Publish();
         };
         carryTimer.Start();
-        settings.PlaceRequested += PickUpOrSetDown;
 
         // Gesture mode. The helper reads the glasses' camera, which only streams while the glasses are in their own
         // Anchor mode; then the glasses hold their picture still in the room by themselves, so the scene stops
@@ -995,33 +1292,283 @@ internal static class LiveApp
         HandFrame? handSeen = null;
         float carryX = 0, carryY = 0;
         const float PixelsPerPicture = 2600f; // pointer travel for a hand moved across the whole camera picture
+        // Aim and pinch (see HandAim): one ray per hand; the hand that pinched last, or the one in view, drives.
+        var aims = new Dictionary<bool, HandAim> { [true] = new HandAim(), [false] = new HandAim() };
+        var pinchClicks = new PinchClicks();
+        bool? activeRight = null;
+        (string Id, float YawOff, float PitchOff)? grabbing = null;   // a screen moved by pinching its edge
+        (string Id, float Scale, float Angle)? stretching = null;      // a screen resized by pinching with both hands
+        float scrollFrom = float.NaN;
+        Point aimPointerAt = new(int.MinValue, int.MinValue);
+        void SaveArranged()
+        {
+            settings.SetLayout(layout, sources);
+            workspace = workspace.WithLayout(layout);
+            Touch();
+        }
+        void AimLetGo()
+        {
+            if (pinchClicks.Dragging) HandInput.MouseButton(false);
+            pinchClicks.Reset();
+            foreach (HandAim a in aims.Values) a.Reset();
+            if (grabbing is not null || stretching is not null) SaveArranged();
+            grabbing = null;
+            stretching = null;
+            scrollFrom = float.NaN;
+            shared.Aim = null;
+        }
         void LetGo()
         {
             if (gesture.Pinching) HandInput.MouseButton(false);
             gesture = new HandGesture();
+            AimLetGo();
+        }
+        // From the head's own axes to the room's, as the screens are laid out.
+        Quaternion HeadToRoom()
+        {
+            Quaternion trim = Quaternion.CreateFromYawPitchRoll(0, -view.LevelDeg * DegToRad, view.RollDeg * DegToRad);
+            Quaternion drift = stationary ? Quaternion.Identity : Quaternion.CreateFromAxisAngle(Vector3.UnitY, -shared.FollowYaw);
+            return drift * tracker.GetPose().Orientation * trim;
+        }
+        // Where a ray from 'origin' is as far from the eyes as 'distance': the direction from the eyes to that spot.
+        static Vector3? EyeDirectionAt(Vector3 origin, Vector3 direction, float distance)
+        {
+            float b = Vector3.Dot(origin, direction), c = origin.LengthSquared() - distance * distance;
+            float disc = b * b - c;
+            if (disc < 0) return null;
+            float t = -b + MathF.Sqrt(disc);
+            return t > 0 ? Vector3.Normalize(origin + direction * t) : null;
+        }
+        (float Yaw, float Pitch) AnglesOf(Vector3 eye)
+        {
+            float zoom = view.Zoom > 0.01f ? view.Zoom : 1f;
+            return (MathF.Atan2(-eye.X, -eye.Z) / DegToRad / zoom, MathF.Asin(Math.Clamp(eye.Y, -1f, 1f)) / DegToRad / zoom);
+        }
+        // The screen a hand's ray lands on, where on it (s, t: -0.5..0.5 across, + right and up), and the spot on the
+        // real desktop under it. Like FindGaze, but along a ray from the shoulder, and in stationary mode too.
+        (string Id, Point Point, IntPtr Window, float S, float T, Vector3 Eye, float Distance)? FindRay(Vector3 origin, Vector3 direction)
+        {
+            if (blank || gameMode) return null;
+            DisplayOptics optics = OpticsFor(view);
+            (string, Point, IntPtr, float, float, Vector3, float)? best = null;
+            float bestDistance = float.MaxValue;
+            foreach (ScreenSpec spec in layout.Zoomed(view.Zoom).Screens)
+            {
+                if (!spec.Visible || spec.FollowsMe || spec.Distance >= bestDistance) continue;
+                Rectangle on;
+                IntPtr handle = IntPtr.Zero;
+                if (spec.DisplayName is { } id)
+                {
+                    DisplayInfo? d = sources.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase));
+                    if (d is null) continue;
+                    on = d.Bounds;
+                }
+                else if (spec.Window is not null && pinned.TryGetValue(spec.Source, out handle)
+                    && !WindowFinder.Minimized(handle) && WindowFinder.Bounds(handle) is { } rect)
+                {
+                    on = rect;
+                }
+                else continue;
+                if (on.Width < 2 || on.Height < 2) continue;
+                if (EyeDirectionAt(origin, direction, spec.Distance) is not { } eye) continue;
+                if (!spec.ToPanel(on.Width, on.Height, optics).TryHit(eye, out float s, out float t) || MathF.Abs(s) > 0.5f || MathF.Abs(t) > 0.5f) continue;
+                var spot = new Point(on.Left + (int)((Math.Clamp(s, -0.49f, 0.49f) + 0.5f) * on.Width), on.Top + (int)((0.5f - Math.Clamp(t, -0.49f, 0.49f)) * on.Height));
+                if (handle != IntPtr.Zero && fullScreen && !direct && area.Contains(spot))
+                {
+                    Point[] ways = [new(area.Left - 1, spot.Y), new(area.Right, spot.Y), new(spot.X, area.Top - 1), new(spot.X, area.Bottom)];
+                    spot = ways.Where(on.Contains).OrderBy(w => Math.Abs(w.X - spot.X) + Math.Abs(w.Y - spot.Y)).DefaultIfEmpty(spot).First();
+                }
+                best = (spec.Id, spot, handle, s, t, eye, spec.Distance);
+                bestDistance = spec.Distance;
+            }
+            return best;
+        }
+
+        // One camera picture's worth of aim and pinch.
+        void AimStep(HandFrame frame)
+        {
+            double now = clock.Elapsed.TotalSeconds;
+            var camera = new HandCamera(view.CameraFovDeg, UpsideDown: view.CameraFlipped);
+            Quaternion toRoom = HeadToRoom();
+            var rays = new Dictionary<bool, HandRay>();
+            foreach (TrackedHand h in frame.Hands.OrderByDescending(h => h.Score).Take(2))
+            {
+                bool right = h.Side switch { "Left" => true, "Right" => false, _ => h.Points[0].X > 0.5f };
+                if (rays.ContainsKey(right)) right = !right; // two hands given the same label: the second is the other one
+                rays[right] = aims[right].Step(h.Points, right ? "Left" : "Right", now, camera);
+            }
+            foreach (bool side in new[] { true, false })
+                if (!rays.ContainsKey(side)) rays[side] = aims[side].Step(null, "", now, camera);
+            foreach ((bool side, HandRay r) in rays)
+                if (r.PinchStarted && !(activeRight is { } act && rays[act].Pinching && act != side)) activeRight = side;
+            if (activeRight is not { } current || !rays[current].Tracking)
+                activeRight = rays[true].Tracking ? true : rays[false].Tracking ? false : null;
+            if (activeRight is not { } a)
+            {
+                AimLetGo();
+                shared.HandsPinching = false;
+                return;
+            }
+
+            HandRay ray = rays[a], other = rays[!a];
+            Vector3 origin = Vector3.Transform(HandAim.Shoulder(a), toRoom);
+            Vector3 dir = Vector3.Normalize(Vector3.Transform(ray.Direction, toRoom));
+            Vector3 handAt = Vector3.Transform(ray.Origin, toRoom);
+            if (carried is not null)
+            {
+                // A screen riding along with the gaze (Move on its controls): a pinch sets it down.
+                if (ray.PinchStarted) SetDown();
+                shared.Aim = null;
+                shared.HandsPinching = ray.Pinching;
+                return;
+            }
+            if (HomeTakesRay(origin, dir, ray, handAt)) return;
+            if (barTakesRay(origin, dir, ray, handAt)) return;
+            var hit = FindRay(origin, dir);
+            if (hit is { Window: var w } found && w != IntPtr.Zero && parkedFrom.ContainsKey(w) && Unpark(w)) hit = FindRay(origin, dir);
+            bool onEdge = !view.LockScreens && hit is { } e && (MathF.Abs(e.S) > 0.42f || MathF.Abs(e.T) > 0.40f);
+
+            // Both hands pinching: pull apart or together to resize the screen in hand (or the one pointed at).
+            if (!view.LockScreens && ray.Pinching && other.Tracking && other.Pinching)
+            {
+                Vector3 otherDir = Vector3.Normalize(Vector3.Transform(other.Direction, toRoom));
+                float angle = MathF.Acos(Math.Clamp(Vector3.Dot(dir, otherDir), -1f, 1f));
+                string? id = stretching?.Id ?? grabbing?.Id ?? hit?.Id;
+                if (id is not null && layout.Find(id) is { } spec)
+                {
+                    if (stretching?.Id != id)
+                    {
+                        if (pinchClicks.Dragging) HandInput.MouseButton(false);
+                        pinchClicks.Reset();
+                        grabbing = null;
+                        stretching = (id, spec.Scale, MathF.Max(angle, 0.05f));
+                    }
+                    else if (stretching is { } st)
+                    {
+                        float scale = Math.Clamp(st.Scale * angle / st.Angle, 0.2f, 3f);
+                        if (MathF.Abs(scale - spec.Scale) > 0.002f) { layout = layout.With(spec with { Scale = scale }); Publish(); }
+                    }
+                }
+            }
+            else if (stretching is not null)
+            {
+                stretching = null;
+                pinchClicks.Reset();
+                SaveArranged();
+            }
+
+            if (stretching is null)
+            {
+                // Pinch a screen's edge to pick it up; it follows the ray until you let go.
+                if (ray.PinchStarted && onEdge && hit is { } g && layout.Find(g.Id) is { } picked)
+                {
+                    (float yaw, float pitch) = AnglesOf(g.Eye);
+                    grabbing = (g.Id, picked.YawDeg - yaw, picked.PitchDeg - pitch);
+                    pinchClicks.Reset();
+                    Log.Line("Hands: moving a screen by its edge.");
+                }
+                if (grabbing is { } held)
+                {
+                    if (ray.Pinching && layout.Find(held.Id) is { } spec)
+                    {
+                        if (EyeDirectionAt(origin, dir, spec.Distance) is { } eye)
+                        {
+                            (float yaw, float pitch) = AnglesOf(eye);
+                            yaw = MathF.IEEERemainder(yaw + held.YawOff, 360f);
+                            pitch = Math.Clamp(pitch + held.PitchOff, -75f, 75f);
+                            if (MathF.Abs(yaw - spec.YawDeg) > 0.05f || MathF.Abs(pitch - spec.PitchDeg) > 0.05f)
+                            {
+                                layout = layout.With(Layout.Clamp(spec with { YawDeg = yaw, PitchDeg = pitch }));
+                                Publish();
+                            }
+                        }
+                    }
+                    else
+                    {
+                        grabbing = null;
+                        SaveArranged();
+                    }
+                }
+                else
+                {
+                    // The pointer follows the ray over the screens; pinches click, drag and right-click.
+                    if (hit is { } h && Math.Abs(h.Point.X - aimPointerAt.X) + Math.Abs(h.Point.Y - aimPointerAt.Y) > 1)
+                    {
+                        PlacePointer(h.Point);
+                        aimPointerAt = h.Point;
+                    }
+                    switch (pinchClicks.Step(ray, now))
+                    {
+                        case PinchEvent.Click when hit is not null:
+                            if (hit.Value.Window != IntPtr.Zero) WindowFinder.Activate(hit.Value.Window);
+                            HandInput.MouseButton(true);
+                            HandInput.MouseButton(false);
+                            break;
+                        case PinchEvent.RightClick when hit is not null:
+                            HandInput.RightClick();
+                            break;
+                        case PinchEvent.DragStart when hit is not null:
+                            if (hit.Value.Window != IntPtr.Zero) WindowFinder.Activate(hit.Value.Window);
+                            HandInput.MouseButton(true);
+                            break;
+                        case PinchEvent.DragEnd:
+                            HandInput.MouseButton(false);
+                            break;
+                    }
+                    // Thumb on the middle finger and move up or down: scroll, like dragging a page on a phone.
+                    if (ray.MiddlePinching && hit is not null)
+                    {
+                        float pitchNow = MathF.Asin(Math.Clamp(dir.Y, -1f, 1f)) / DegToRad;
+                        if (float.IsNaN(scrollFrom)) scrollFrom = pitchNow;
+                        int notches = (int)((pitchNow - scrollFrom) / 1.5f);
+                        if (notches != 0)
+                        {
+                            HandInput.Wheel(-notches);
+                            scrollFrom += notches * 1.5f;
+                        }
+                    }
+                    else scrollFrom = float.NaN;
+                }
+            }
+
+            Vector3 end = hit is { } hv ? hv.Eye * hv.Distance : origin + dir * 3f;
+            shared.Aim = new AimView(handAt + dir * 0.06f, end, hit?.Eye ?? Vector3.Normalize(end), ray.Closeness,
+                onEdge || grabbing is not null || stretching is not null);
+            shared.HandsPinching = ray.Pinching;
         }
         // The hand quick menu: hold a flat hand up, palm out, still for a moment.
-        string[] MenuChoices = ["Hide all", "Recentre", "Put here", "Next profile", "Close"];
-        var handMenu = new HandMenu(MenuChoices.Length);
+        // The hand quick menu: a thumb up, held for a moment.
+        string[] MenuChoices = ["Hide all", "Recentre", "Put here", "Next profile", "Arrows", "Home", "Look to click", "Lock screens", "Heads-up", "Close"];
+        var handMenu = new HandMenu(MenuChoices.Length) { Opener = HandShape.ThumbUp };
+        var signs = new HandSigns();
+        double menuClosedAt = -10;
+        int handsLight = -1;
         bool swallowRelease = false;
         Action<int> menuPick = _ => { };
         var handTimer = new System.Windows.Forms.Timer(parts) { Interval = 15 };
         handTimer.Tick += (_, _) =>
         {
             bool wanted = view.Hands && stationary && !gameMode && fullScreen;
-            if (wanted && !hands.Running) hands.Start();
+            if (wanted && hands.Running && handsLight != view.HandLight) { LetGo(); hands.Stop(); } // the light help changed: start afresh with it
+            if (wanted && !hands.Running) { hands.Start(view.HandLight); handsLight = view.HandLight; }
             else if (!wanted && hands.Running) { LetGo(); hands.Stop(); }
             shared.HandsShown = view.Hands && !gameMode;
             shared.PreviewWanted = settings.Visible && settings.PreviewOn && !gameMode && settings.WindowState != FormWindowState.Minimized;
             if (Interlocked.Exchange(ref shared.Preview, null) is { } previewShot) settings.SetPreview(previewShot);
             shared.HandsStatus = hands.Status;
             settings.SetHandStatus(!HandInput.Installed ? "not set up" : !view.Hands ? "off" : !stationary ? "on; works in stationary" : hands.Status);
+            (byte[]? cameraJpeg, int cameraCount) = hands.Running && hands.CameraLive ? hands.Preview : (null, 0);
+            settings.SetCameraPicture(cameraJpeg, cameraCount,
+                cameraJpeg is null ? "Shows here while the glasses are in stationary mode and gestures are on."
+                : hands.Light is >= 0 and < 45 ? "Too dark for the camera. Turn on a light, or face one."
+                : hands.Latest is { Hands.Count: > 0 } ? "Hand found."
+                : "Hold your hand up in front of you, palm out, about a forearm away.");
             bool live = hands.Running && hands.CameraLive;
             if (!live)
             {
                 LetGo();
                 handMenu.Close();
-                shared.MenuItems = null;
+                if (!shared.PadMenu) shared.MenuItems = null;
                 shared.HandsPinching = false;
                 shared.HandsFrame = hands.Latest;
                 return;
@@ -1034,6 +1581,7 @@ internal static class LiveApp
             HandAction action = gesture.Step(hand?.Points);
 
             // The quick menu takes the hand while it is open: no pointer moves, no clicks reach Windows.
+            handMenu.UpsideDown = signs.UpsideDown = view.CameraFlipped;
             bool menuWasOpen = handMenu.IsOpen;
             int? picked = handMenu.Step(hand?.Points, clock.Elapsed.TotalSeconds, action.Press == true);
             if (handMenu.IsOpen || menuWasOpen || picked is not null)
@@ -1044,6 +1592,20 @@ internal static class LiveApp
                 shared.HandsPinching = gesture.Pinching;
                 if (picked is { } choice) menuPick(choice);
                 if (handMenu.IsOpen && !menuWasOpen) Log.Line("Hand quick menu opened.");
+                menuClosedAt = clock.Elapsed.TotalSeconds;
+                return;
+            }
+
+            // Hand signs: an open palm held still, both palms, a fist; a pointing finger moved up or down scrolls.
+            // (A thumb up opens the menu above.) The fist that closed the menu does not count as a sign.
+            HandSign sign = signs.Step(frame.Hands.OrderByDescending(h => h.Score).Take(2).Select(h => (IReadOnlyList<Vector3>)h.Points).ToList(), clock.Elapsed.TotalSeconds);
+            if (sign is not (HandSign.None or HandSign.ThumbUp) && clock.Elapsed.TotalSeconds - menuClosedAt > 1.0) onSign(sign);
+            if (blank) { LetGo(); return; } // everything hidden (a fist): only signs count until it comes back
+            if (signs.ScrollNotches != 0 && !gesture.Pinching) HandInput.Wheel(-signs.ScrollNotches);
+            if (view.HandAim)
+            {
+                if (action.Press == false) swallowRelease = false;
+                AimStep(frame);
                 return;
             }
             if (action.Press == false && swallowRelease) { swallowRelease = false; action = action with { Press = null }; }
@@ -1063,11 +1625,16 @@ internal static class LiveApp
         };
         handTimer.Start();
 
+
         // ---- pinned windows keep drawing -------------------------------------------------------------
         // Teams, Chrome, Edge and similar programs stop drawing while other windows cover them completely, so
         // their floating screen froze until clicked. XrShift keeps a strip of each pinned window under its own
         // picture on the glasses, where such programs count as uncovered. Maximised and full-screen windows
         // (games) are left alone, and nothing moves while a mouse button is held.
+        // A window is only parked there while it is out of use: covered by other windows and not used for 10 s.
+        // As soon as it is used (clicked on the taskbar, Alt+Tab, or looked at with look-to-point) it goes back to
+        // where you had it, so it never sits half under the taskbar while you work in it, and moving it yourself
+        // is never undone while you use it.
         var awakeNoted = new HashSet<IntPtr>();
         void KeepPinnedWindowsDrawing()
         {
@@ -1076,12 +1643,52 @@ internal static class LiveApp
             DisplayInfo? home = sources.Where(d => !VirtualMonitors.IsVirtual(d))
                 .FirstOrDefault(d => d.Bounds.Right == area.Left || d.Bounds.Left == area.Right || d.Bounds.Bottom == area.Top || d.Bounds.Top == area.Bottom);
             if (home is null) return;
+            double time = clock.Elapsed.TotalSeconds;
+            IntPtr front = WindowFinder.Foreground();
             foreach (IntPtr handle in pinned.Values.Distinct())
             {
+                if (handle == front) { usedUntil[handle] = time + 10; continue; }
+                if (usedUntil.TryGetValue(handle, out double until) && time < until) continue;
+                if (parkedFrom.ContainsKey(handle) || !WindowFinder.FullyCovered(handle, area)) continue;
+                Rectangle? before = WindowFinder.Bounds(handle);
                 if (!WindowFinder.ReachUnder(handle, home.Bounds, area)) continue;
-                if (awakeNoted.Add(handle)) Log.Line("Moved a pinned window to the edge of the screen beside the glasses so it keeps drawing.");
+                if (before is { } b) parkedFrom[handle] = b.Location;
+                if (awakeNoted.Add(handle)) Log.Line("Parked a covered pinned window at the edge beside the glasses so it keeps drawing.");
             }
         }
+
+        // Puts a parked window back where the wearer had it. True if it moved.
+        bool Unpark(IntPtr handle)
+        {
+            usedUntil[handle] = clock.Elapsed.TotalSeconds + 10;
+            if (!parkedFrom.Remove(handle, out Point to) || WindowFinder.Bounds(handle) is not { } now) return false;
+            var back = new Rectangle(to, now.Size);
+            // Never back under the glasses' picture or off the real screens: then just inside a real screen's
+            // working area (above the taskbar).
+            Rectangle work = Screen.FromRectangle(back).WorkingArea;
+            if (back.IntersectsWith(area) || !work.Contains(back))
+            {
+                Screen nearest = Screen.AllScreens.Where(s => !s.Bounds.IntersectsWith(area)).OrderBy(s => s.Primary ? 0 : 1).FirstOrDefault() ?? Screen.PrimaryScreen!;
+                work = nearest.WorkingArea;
+                back = new Rectangle(Math.Clamp(back.X, work.Left, Math.Max(work.Left, work.Right - back.Width)),
+                    Math.Clamp(back.Y, work.Top, Math.Max(work.Top, work.Bottom - back.Height)), back.Width, back.Height);
+            }
+            return WindowFinder.MoveTo(handle, back.Location);
+        }
+
+        // Before the pointer goes onto a pinned window: if it was parked, it comes back first, and the spot is found again.
+        (string Id, Point Point, Rectangle Area, IntPtr Window, float Miss) Unparked((string Id, Point Point, Rectangle Area, IntPtr Window, float Miss) hit) =>
+            hit.Window != IntPtr.Zero && parkedFrom.ContainsKey(hit.Window) && Unpark(hit.Window) && FindGaze() is { } again ? again : hit;
+
+        // Used from the taskbar or with Alt+Tab: back where it was, at once.
+        var unparkTimer = new System.Windows.Forms.Timer(parts) { Interval = 200 };
+        unparkTimer.Tick += (_, _) =>
+        {
+            if (parkedFrom.Count == 0) return;
+            IntPtr front = WindowFinder.Foreground();
+            if (parkedFrom.ContainsKey(front)) Unpark(front);
+        };
+        unparkTimer.Start();
         var awakeTimer = new System.Windows.Forms.Timer(parts) { Interval = 2000 };
         awakeTimer.Tick += (_, _) => KeepPinnedWindowsDrawing();
         awakeTimer.Start();
@@ -1104,6 +1711,38 @@ internal static class LiveApp
             Vector3 g = Vector3.Normalize(Vector3.Transform(-Vector3.UnitZ, tracker.GetPose().Orientation * trim));
             return (MathF.Atan2(-g.X, -g.Z) / DegToRad, MathF.Asin(Math.Clamp(g.Y, -1f, 1f)) / DegToRad);
         }
+        // Where the wearer looks, in the layout's own directions: in follow mode the screens may have drifted after them.
+        (float Yaw, float Pitch) GazeDirection()
+        {
+            Quaternion trim = Quaternion.CreateFromYawPitchRoll(0, -view.LevelDeg * DegToRad, view.RollDeg * DegToRad);
+            Quaternion drift = stationary ? Quaternion.Identity : Quaternion.CreateFromAxisAngle(Vector3.UnitY, -shared.FollowYaw);
+            Vector3 g = Vector3.Normalize(Vector3.Transform(-Vector3.UnitZ, drift * tracker.GetPose().Orientation * trim));
+            return (MathF.Atan2(-g.X, -g.Z) / DegToRad, MathF.Asin(Math.Clamp(g.Y, -1f, 1f)) / DegToRad);
+        }
+        // Ctrl+Alt+W: the window you are working in becomes a screen where you are looking (or moves there).
+        void ThrowWindow()
+        {
+            if (!tracker.HasPose || gameMode)
+            {
+                Notice("Put the glasses on first: the window goes where you look", 3);
+                return;
+            }
+            IntPtr foreground = WindowFinder.Foreground();
+            if (WindowFinder.List().FirstOrDefault(w => w.Handle == foreground) is not { } window)
+            {
+                Notice("Click the window you want first, then Ctrl+Alt+W", 3);
+                return;
+            }
+            ScreenSpec spec = PinWindow(window);
+            (float yaw, float pitch) = GazeDirection();
+            layout = layout.With(Layout.Clamp(spec with { YawDeg = MathF.IEEERemainder(yaw, 360f), PitchDeg = pitch, Visible = true }));
+            workspace = workspace.WithLayout(layout);
+            settings.SetLayout(layout, sources);
+            Touch();
+            if (stationary) HoldPictureHere();
+            Notice($"{spec.Name} is now where you look", 2);
+            Log.Line($"Threw a window of {window.Program} to yaw {yaw:F0}, pitch {pitch:F0}.");
+        }
         static float Apart(float yawA, float pitchA, float yawB, float pitchB)
         {
             float dy = MathF.IEEERemainder(yawA - yawB, 360f);
@@ -1115,7 +1754,7 @@ internal static class LiveApp
             (float yaw, float pitch) = HeadDirection();
             shared.HeldYaw = yaw;
             shared.HeldPitch = pitch;
-            glassesControl.RecentreHeldPicture();
+            glassesControl!.RecentreHeldPicture();
         }
         (float Yaw, float Pitch) steadyFrom = (0, 0);
         double steadySince = 0;
@@ -1131,6 +1770,9 @@ internal static class LiveApp
             // Resting on a screen that the held picture does not show well? An empty wall is left alone.
             DisplayOptics held = DisplayOptics.OnePro with { HorizontalFovDeg = view.HeldFovDeg };
             float half = held.HorizontalFovDeg / 2f;
+            // Looking at the middle of the picture the glasses already hold: nothing to do. Without this, resting
+            // on the edge of a big screen asked the glasses to glide again and again (60 times a minute, 2026-11-30).
+            if (Apart(yaw, pitch, shared.HeldYaw, shared.HeldPitch) < half * 0.5f) return;
             var gaze = Vector3.Transform(-Vector3.UnitZ, Quaternion.CreateFromYawPitchRoll(yaw * DegToRad, pitch * DegToRad, 0));
             ScreenSpec? target = layout.Screens.FirstOrDefault(s =>
             {
@@ -1144,6 +1786,7 @@ internal static class LiveApp
             Log.Line($"Stationary: glided the held picture to yaw {yaw:F0}, pitch {pitch:F0}.");
         };
         roomTimer.Start();
+        settings.PlaceRequested += PickUpOrSetDown;
 
         // In stationary mode a new screen appears where you are looking, not beside the last one; and a screen can be
         // sent to where you look (Ctrl+Alt+P, or the button on the Stationary page).
@@ -1186,30 +1829,69 @@ internal static class LiveApp
                 return (r.Width, r.Height);
             return (1920, 1080);
         }
-        void FitInView()
+        // Recentre from the keys, the settings window or the tray: the same everywhere.
+        void Recentre()
         {
-            layout = Presets.FitInView(layout, PictureSize, OpticsFor(view));
-            workspace = workspace.WithLayout(layout);
-            settings.SetLayout(layout, sources);
-            Touch();
+            recentres++;
+            if (stationary) RoomInFront();
+            else if (vrMode) tracker.Recenter(); // the scene is not drawing in VR mode, so recentre here
+            else lock (gate) recenter = true;
         }
-        settings.FitRequested += FitInView;
+        recentre = Recentre;
+        // Stationary recentre: the room turns so its front is where you look, and the glasses glide the picture there.
+        void RoomInFront()
+        {
+            if (!tracker.HasPose) return;
+            tracker.Recenter();
+            shared.HeldYaw = shared.HeldPitch = 0;
+            glassesControl.RecentreHeldPicture();
+        }
         void SwitchMode(bool toStationary)
         {
+            modeSwitches++;
             if (carried is not null) SetDown();
-            if (toStationary) HoldPictureHere();
+            if (OutOfHome(workspace, homeBackTo) is var outside && !ReferenceEquals(outside, workspace))
+            {
+                workspace = outside;
+                layout = workspace.Current.Layout;
+                homePanel = null;
+                shared.HomeVisible = false;
+            }
             dirty = true;
             Save(); // the mode being left keeps its screens
+            Layout leaving = layout;
+            string leavingProfile = workspace.Current.Name;
             stationary = toStationary;
-            Workspace? stored = LayoutStore.Load(stationary);
+            Workspace? stored = LayoutStore.Load(stationary) is { } loaded ? OutOfHome(loaded) : null;
             workspace = stored ?? new Workspace();
-            layout = LayoutStore.WithScreensFor(workspace.Current.Layout, AutoAddable(), OpticsFor(view));
-            if (stationary && stored is null) layout = Presets.FitInView(layout, PictureSize, OpticsFor(view));
+            // The profile of the same name, if this mode has one.
+            int sameName = workspace.Profiles.ToList().FindIndex(p => string.Equals(p.Name, leavingProfile, StringComparison.OrdinalIgnoreCase));
+            if (sameName >= 0 && sameName != workspace.Active) workspace = workspace.Select(sameName);
+            // The same screens as the mode just left, each where this mode had it (see Presets.ForMode): no monitor
+            // is made or removed, so nothing flashes and no window jumps, and a squeezed layout is put right.
+            bool squeezed = stored is not null && Presets.IsSqueezed(workspace.Current.Layout);
+            Layout next = Presets.ForMode(leaving, stored is null ? null : workspace.Current.Layout);
+            layout = LayoutStore.WithScreensFor(next, AddableFor(next), OpticsFor(view));
+            if (squeezed) Log.Line("This mode's screens were squeezed into one view; they take their places from the other mode.");
+            if (stationary && stored is null)
+            {
+                // The first time in stationary mode: a calm room (the laptop screen ahead, one screen each side)
+                // instead of every screen squeezed into one view. The others are hidden, not removed, so no
+                // monitor is rebuilt; the Screens page shows them again.
+                string? main = layout.Screens.FirstOrDefault(s => s.DisplayName is { } id
+                    && sources.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase)) is { Primary: true })?.Id;
+                layout = Presets.Arrange(layout, Arrangement.Room, PictureSize, OpticsFor(view), main);
+            }
             workspace = workspace.WithLayout(layout);
             dirty = true;
             shared.HoldHead = stationary;
+            // The room starts where you look: the screens of this mode appear in front of you, wherever you were
+            // facing when you pressed the glasses' button, instead of somewhere behind you to be fixed in settings.
+            if (stationary) RoomInFront();
+            else lock (gate) recenter = true; // Follow too: its screens come up in front of you, not where you last faced
             ShowProfiles();
             settings.SetLayout(layout, sources);
+            settings.SetHomeOn(string.Equals(workspace.Current.Name, HomeName, StringComparison.OrdinalIgnoreCase));
             settings.SetGlassesMode(stationary);
             Touch(showOverlay: true);
             matchVirtual(stationary ? "Stationary mode" : "Follow mode");
@@ -1227,6 +1909,563 @@ internal static class LiveApp
             if (anchored != stationary) SwitchMode(anchored);
         };
         modeTimer.Start();
+
+        // ---- XR Home ----------------------------------------------------------------------------------
+        // A mode like the home screen of XR glasses' own devices (the Beam Pro, Android XR): a launcher panel in the
+        // room with your open windows as tiles. Point and pinch a tile (or look at it and press Ctrl+Alt+Enter) and
+        // the window comes into the room in front of you as a screen of its own. It is a profile of its own ("Home"),
+        // made the first time from the one in use with every screen hidden, so your usual arrangement is untouched;
+        // "Leave Home" goes back to it.
+        bool InHome() => string.Equals(workspace.Current.Name, HomeName, StringComparison.OrdinalIgnoreCase);
+        void EnterHome()
+        {
+            if (InHome()) { ShowHomeHere(); return; }
+            homeBackTo = workspace.Active;
+            int at = workspace.Profiles.ToList().FindIndex(p => string.Equals(p.Name, HomeName, StringComparison.OrdinalIgnoreCase));
+            Workspace next;
+            if (at >= 0) next = workspace.Select(at);
+            else
+            {
+                next = workspace.AddCopy(HomeName);
+                next = next.WithLayout(next.Current.Layout with { Screens = next.Current.Layout.Screens.Select(s => s with { Visible = false }).ToList() });
+            }
+            UseWorkspace(next);
+            ShowHomeHere();
+            // Hands need the camera, and the camera only runs with the glasses in Stationary: say so in the glasses.
+            Notice(stationary ? "XR Home: point and pinch a tile, or look at it and press Ctrl+Alt+Enter"
+                : view.Hands ? "XR Home: switch the glasses to Stationary for your hands. Looking + Ctrl+Alt+Enter works now"
+                : "XR Home: look at a tile and press Ctrl+Alt+Enter", 5);
+            Log.Line("XR Home on.");
+        }
+        void LeaveHome()
+        {
+            if (!InHome()) return;
+            HideHome();
+            int back = homeBackTo >= 0 && homeBackTo < workspace.Profiles.Count && homeBackTo != workspace.Active ? homeBackTo
+                : workspace.Profiles.ToList().FindIndex(p => !string.Equals(p.Name, HomeName, StringComparison.OrdinalIgnoreCase));
+            if (back >= 0) UseWorkspace(workspace.Select(back));
+            settings.SetHomeOn(InHome());
+            Notice($"Back to {workspace.Current.Name}", 2);
+            Log.Line("XR Home off.");
+        }
+        void HideHome()
+        {
+            homePanel = null;
+            homeHighlight = -1;
+            shared.HomeVisible = false;
+            settings.SetHomeOn(InHome());
+        }
+        // The panel comes up where you look.
+        void ShowHomeHere()
+        {
+            (float yaw, float pitch) = tracker.HasPose ? GazeDirection() : (0f, 0f);
+            homeWindows = HomeWindowList();
+            homeApps = HomeAppList();
+            homePanel = new HomePanel(homeWindows.Count, layout.Screens.Count, MathF.IEEERemainder(yaw, 360f), Math.Clamp(pitch, -30f, 30f), homeApps.Count);
+            homeHighlight = -1;
+            homeShownKey = "";
+            RedrawHome();
+            shared.HomeYaw = homePanel.YawDeg;
+            shared.HomePitch = homePanel.PitchDeg;
+            shared.HomeVisible = true;
+            if (stationary) HoldPictureHere();
+            settings.SetHomeOn(true);
+        }
+        // Open windows worth bringing in: not XrShift's own, and not already a screen here.
+        List<WindowInfo> HomeWindowList() => WindowFinder.List()
+            .Where(w => !string.Equals(w.Program, "XrShift", StringComparison.OrdinalIgnoreCase)
+                && !layout.Screens.Any(s => string.Equals(s.Source, ScreenSpec.WindowSource(w.Program, w.Title), StringComparison.OrdinalIgnoreCase)))
+            .Take(HomePanel.MaxWindows).ToList();
+        // Installed apps not already open here.
+        List<InstalledApps.App> HomeAppList() => InstalledApps.Current
+            .Where(a => !homeWindows.Any(w => string.Equals(w.Program, a.Program, StringComparison.OrdinalIgnoreCase)))
+            .Take(HomePanel.MaxApps).ToList();
+        Bitmap? IconOf(WindowInfo w)
+        {
+            if (WindowFinder.ExePath(w.Handle) is not { } path) return null;
+            if (homeIcons.TryGetValue(path, out Bitmap? known)) return known;
+            Bitmap? icon = null;
+            try { using Icon? big = Icon.ExtractIcon(path, 0, 128); icon = big?.ToBitmap(); } catch (Exception) { }
+            if (homeIcons.Count > 64) homeIcons.Clear();
+            return homeIcons[path] = icon;
+        }
+        // A new picture of the panel, only when something on it changed.
+        void RedrawHome()
+        {
+            if (homePanel is null) return;
+            var windows = homeWindows.Select(w => new Pictures.HomeItem(IconOf(w), WindowFinder.FriendlyName(w.Program), w.Title)).ToList();
+            var screens = layout.Screens.Take(HomePanel.MaxScreens).Select(s => new Pictures.HomeItem(null, s.Name, "", s.Visible)).ToList();
+            var apps = homeApps.Select(a => new Pictures.HomeItem(InstalledApps.Icon(a), a.Name, "")).ToList();
+            string clock = DateTime.Now.ToString("HH:mm", CultureInfo.CurrentCulture);
+            string backName = homeBackTo >= 0 && homeBackTo < workspace.Profiles.Count && !string.Equals(workspace.Profiles[homeBackTo].Name, HomeName, StringComparison.OrdinalIgnoreCase)
+                ? workspace.Profiles[homeBackTo].Name : "your screens";
+            string key = string.Join("|", homeWindows.Select(w => w.Handle + w.Title)) + "#" + string.Join("|", screens.Select(s => s.Name + s.On)) + "#"
+                + string.Join("|", homeApps.Select(a => a.Name)) + "#" + homeHighlight + clock + backName;
+            if (key == homeShownKey) return;
+            homeShownKey = key;
+            Bitmap picture = Pictures.Home(homePanel, windows, apps, screens, homeHighlight, backName, clock);
+            Interlocked.Exchange(ref shared.HomePicture, picture)?.Dispose();
+        }
+        void PickHomeTile(HomeTile tile)
+        {
+            switch (tile.Kind)
+            {
+                case HomeTileKind.Window when tile.Index < homeWindows.Count && homePanel is { } panel:
+                {
+                    WindowInfo window = homeWindows[tile.Index];
+                    ScreenSpec spec = PinWindow(window);
+                    layout = layout.With(Layout.Clamp(spec with { YawDeg = panel.YawDeg, PitchDeg = panel.PitchDeg, Visible = true }));
+                    workspace = workspace.WithLayout(layout);
+                    settings.SetLayout(layout, sources);
+                    Touch();
+                    HideHome();
+                    Notice($"{spec.Name} is here. Ctrl+Alt+Enter brings Home back", 3);
+                    Log.Line($"XR Home: brought in a window of {window.Program}.");
+                    break;
+                }
+                case HomeTileKind.App when tile.Index < homeApps.Count && homePanel is { } panel:
+                {
+                    InstalledApps.App app = homeApps[tile.Index];
+                    if (!InstalledApps.Open(app)) { Notice($"Could not open {app.Name}", 3); break; }
+                    opening = (app, WindowFinder.List().Select(w => w.Handle).ToHashSet(), clock.Elapsed.TotalSeconds, panel.YawDeg, panel.PitchDeg);
+                    HideHome();
+                    Notice($"Opening {app.Name}...", 6);
+                    Log.Line($"XR Home: opening an app ({app.Program}).");
+                    break;
+                }
+                case HomeTileKind.Screen when tile.Index < layout.Screens.Count:
+                {
+                    ScreenSpec spec = layout.Screens[tile.Index];
+                    layout = layout.With(spec with { Visible = !spec.Visible });
+                    workspace = workspace.WithLayout(layout);
+                    settings.SetLayout(layout, sources);
+                    Touch();
+                    RedrawHome();
+                    break;
+                }
+                case HomeTileKind.Recentre:
+                    Act(Keys.D0);
+                    HideHome();
+                    break;
+                case HomeTileKind.HideAll:
+                    HideHome();
+                    Notice("Ctrl+Alt+Enter brings Home back", 2);
+                    break;
+                case HomeTileKind.Leave:
+                    LeaveHome();
+                    break;
+            }
+        }
+        // A hand's ray on the panel: light the tile under it, pick it with a pinch. True if the panel took the ray.
+        bool HomeTakesRay(Vector3 origin, Vector3 dir, HandRay ray, Vector3 handAt)
+        {
+            if (homePanel is not { } panel || !shared.HomeVisible) return false;
+            if (EyeDirectionAt(origin, dir, HomePanel.Distance) is not { } eye || panel.PictureSpot(eye) is null) return false;
+            homeAimedAt = clock.Elapsed.TotalSeconds;
+            HomeTile? tile = panel.TileAt(eye);
+            int lit = tile is { } t ? panel.Tiles.ToList().IndexOf(t) : -1;
+            if (lit != homeHighlight) { homeHighlight = lit; RedrawHome(); }
+            if (pinchClicks.Dragging) HandInput.MouseButton(false);
+            pinchClicks.Reset();
+            if (ray.PinchStarted && tile is { } picked) pickHomeTile(picked);
+            shared.Aim = new AimView(handAt + dir * 0.06f, eye * HomePanel.Distance, eye, ray.Closeness, false);
+            shared.HandsPinching = ray.Pinching;
+            return true;
+        }
+        // Ctrl+Alt+Enter: into Home; in Home, pick the tile you look at, or bring the panel up or put it away.
+        void HomeKey()
+        {
+            if (!InHome()) { EnterHome(); return; }
+            if (homePanel is null) { ShowHomeHere(); return; }
+            Quaternion trim = Quaternion.CreateFromYawPitchRoll(0, -view.LevelDeg * DegToRad, view.RollDeg * DegToRad);
+            Quaternion drift = stationary ? Quaternion.Identity : Quaternion.CreateFromAxisAngle(Vector3.UnitY, -shared.FollowYaw);
+            Vector3 gaze = Vector3.Transform(-Vector3.UnitZ, drift * tracker.GetPose().Orientation * trim);
+            if (homePanel.TileAt(gaze) is { } tile) PickHomeTile(tile);
+            else HideHome();
+        }
+        pickHomeTile = PickHomeTile;
+        settings.HomeRequested += () => { if (InHome()) LeaveHome(); else EnterHome(); };
+        // While the panel is up: the tile you look at is lit (unless a hand is pointing), and the window list and clock stay fresh.
+        double homeListAt = 0;
+        var homeTimer = new System.Windows.Forms.Timer(parts) { Interval = 100 };
+        homeTimer.Tick += (_, _) =>
+        {
+            if (homePanel is null) return;
+            if (!InHome() || gameMode) { HideHome(); return; }
+            double time = clock.Elapsed.TotalSeconds;
+            if (time - homeAimedAt > 1 && tracker.HasPose)
+            {
+                Quaternion trim = Quaternion.CreateFromYawPitchRoll(0, -view.LevelDeg * DegToRad, view.RollDeg * DegToRad);
+                Quaternion drift = stationary ? Quaternion.Identity : Quaternion.CreateFromAxisAngle(Vector3.UnitY, -shared.FollowYaw);
+                Vector3 gaze = Vector3.Transform(-Vector3.UnitZ, drift * tracker.GetPose().Orientation * trim);
+                int lit = homePanel.TileAt(gaze) is { } t ? homePanel.Tiles.ToList().IndexOf(t) : -1;
+                if (lit != homeHighlight) { homeHighlight = lit; RedrawHome(); }
+            }
+            if (time - homeListAt > 2)
+            {
+                homeListAt = time;
+                List<WindowInfo> fresh = HomeWindowList();
+                bool windowsChanged = fresh.Count != homeWindows.Count || !fresh.Select(w => w.Handle).SequenceEqual(homeWindows.Select(w => w.Handle));
+                if (windowsChanged) homeWindows = fresh;
+                List<InstalledApps.App> freshApps = HomeAppList();
+                bool appsChanged = !freshApps.Select(a => a.Target).SequenceEqual(homeApps.Select(a => a.Target));
+                if (appsChanged) homeApps = freshApps;
+                if (windowsChanged || appsChanged)
+                {
+                    homePanel = new HomePanel(homeWindows.Count, layout.Screens.Count, homePanel.YawDeg, homePanel.PitchDeg, homeApps.Count);
+                    homeHighlight = -1;
+                }
+                RedrawHome();
+            }
+        };
+        homeTimer.Start();
+        settings.SetHomeOn(InHome());
+        _ = InstalledApps.Current; // start reading the apps now, so Home has them when it opens
+
+        // The window of an app opened from Home: a new window of that program (or, for an app that was already
+        // running and only came to the front, its window) becomes a screen where the panel was.
+        var openTimer = new System.Windows.Forms.Timer(parts) { Interval = 300 };
+        openTimer.Tick += (_, _) =>
+        {
+            if (opening is not { } o) return;
+            double waited = clock.Elapsed.TotalSeconds - o.Since;
+            List<WindowInfo> mine = WindowFinder.List().Where(w => string.Equals(w.Program, o.App.Program, StringComparison.OrdinalIgnoreCase)
+                && !layout.Screens.Any(s => string.Equals(s.Source, ScreenSpec.WindowSource(w.Program, w.Title), StringComparison.OrdinalIgnoreCase))).ToList();
+            WindowInfo? found = mine.FirstOrDefault(w => !o.Before.Contains(w.Handle)) ?? (waited > 4 ? mine.FirstOrDefault() : null);
+            if (found is { } w)
+            {
+                opening = null;
+                ScreenSpec spec = PinWindow(w);
+                layout = layout.With(Layout.Clamp(spec with { YawDeg = o.Yaw, PitchDeg = o.Pitch, Visible = true }));
+                workspace = workspace.WithLayout(layout);
+                settings.SetLayout(layout, sources);
+                Touch();
+                Notice($"{spec.Name} is here. Ctrl+Alt+Enter brings Home back", 3);
+                Log.Line($"XR Home: {o.App.Program} opened and came into the room after {waited:F1} s.");
+            }
+            else if (waited > 25)
+            {
+                opening = null;
+                Notice($"{o.App.Name} did not open a window", 3);
+                Log.Line($"XR Home: no window of {o.App.Program} after 25 s.");
+            }
+        };
+        openTimer.Start();
+        if (args.Contains("--xr-home")) EnterHome(); // start in XR Home (for trying it out)
+
+        // ---- In-glasses controls ----------------------------------------------------------------------
+        // Look just below a screen and a bar of controls appears there: move, nearer, further, smaller, bigger,
+        // turn, shape (pinned windows), hide, and play/pause, volume and brightness for watching. Pick with a
+        // pinch, or by looking (look to click: rest your gaze until the rings fill). Hand signs: an open palm
+        // recentres (or brings back the screen just hidden), both palms open Home, a fist hides everything until
+        // the next fist. When XR Home has been used, a start card offers Resume or Home. Several of these ideas
+        // come from XReelOs (MIT licence), an Android shell for the same glasses.
+        var lookClick = new LookClick();
+        ButtonBar? bar = null, card = null;
+        string? barFor = null, barNearFor = null, lastHidden = null;
+        double barSeenAt = -10, barNearSince = 0, barAimedAt = -10, cardUntil = 0, lastHiddenAt = -100;
+        int barHighlight = -1, cardHighlight = -1;
+        string barShownKey = "", cardShownKey = "";
+        bool cardPending = !args.Contains("--xr-home") && !InHome()
+            && workspace.Profiles.Any(p => string.Equals(p.Name, HomeName, StringComparison.OrdinalIgnoreCase));
+        bool dwellDragging = false, pressOnScreen = false;
+        (string Id, Point Point, IntPtr Window, float S, float T, Vector3 Eye, float Distance)? pressHit = null;
+
+        Vector3 RoomGaze() => Vector3.Normalize(Vector3.Transform(-Vector3.UnitZ, HeadToRoom()));
+        ButtonBar BarUnder(ScreenSpec zoomed)
+        {
+            (int w, int h) = PictureSize(zoomed);
+            return ButtonBar.Under(zoomed, zoomed.ToPanel(w, h, OpticsFor(view)));
+        }
+        void RedrawBar()
+        {
+            if (bar is null) return;
+            string key = barFor + "#" + barHighlight.ToString(CultureInfo.InvariantCulture);
+            if (key == barShownKey) return;
+            barShownKey = key;
+            Interlocked.Exchange(ref shared.BarPicture, Pictures.Bar(bar, barHighlight))?.Dispose();
+        }
+        void ShowBar(string id)
+        {
+            if (layout.Zoomed(view.Zoom).Find(id) is not { } spec) return;
+            bar = BarUnder(spec);
+            barFor = id;
+            barHighlight = -1;
+            barShownKey = "";
+            RedrawBar();
+            shared.BarYaw = bar.YawDeg;
+            shared.BarPitch = bar.PitchDeg;
+            shared.BarVisible = true;
+            barSeenAt = clock.Elapsed.TotalSeconds;
+            if (stationary) HoldPictureHere(); // the held picture comes down to show the bar
+        }
+        void HideBar()
+        {
+            if (bar is null) return;
+            bar = null;
+            barFor = barNearFor = null;
+            shared.BarVisible = false;
+            if (stationary && tracker.HasPose && FindRay(Vector3.Zero, RoomGaze()) is not null) HoldPictureHere();
+        }
+        // After a change the bar moves along with its screen.
+        void BarFollows()
+        {
+            if (barFor is null || layout.Zoomed(view.Zoom).Find(barFor) is not { } spec) return;
+            bar = BarUnder(spec);
+            shared.BarYaw = bar.YawDeg;
+            shared.BarPitch = bar.PitchDeg;
+        }
+        void ChangeScreen(ScreenSpec changed, string? say = null)
+        {
+            layout = layout.With(Layout.Clamp(changed));
+            SaveArranged();
+            BarFollows();
+            if (say is not null) Notice(say, 2);
+        }
+        // Shape: a pinned window becomes 16:9, 21:9 or 32:9 (the next one up), keeping its height if it fits.
+        void Reshape(ScreenSpec spec)
+        {
+            if (spec.Window is null || !pinned.TryGetValue(spec.Source, out IntPtr handle) || WindowFinder.Bounds(handle) is not { } r || r.Height < 100)
+            {
+                Notice("A monitor keeps its own shape. Shape works on pinned windows", 3);
+                return;
+            }
+            float[] shapes = [16f / 9f, 21f / 9f, 32f / 9f];
+            float now = r.Width / (float)r.Height;
+            int next = Array.FindIndex(shapes, s => s > now + 0.05f);
+            float ratio = shapes[next < 0 ? 0 : next];
+            Rectangle work = Screen.FromHandle(handle).WorkingArea;
+            int height = r.Height, width = (int)MathF.Round(height * ratio);
+            if (width > work.Width) { width = work.Width; height = (int)MathF.Round(width / ratio); }
+            if (!WindowFinder.Resize(handle, width, height)) { Notice("That window would not change shape", 2); return; }
+            string name = ratio < 2 ? "16:9" : ratio < 3 ? "21:9" : "32:9";
+            BarFollows();
+            Notice($"{spec.Name}: {name}", 2);
+            Log.Line($"Screen controls: a window of {spec.Window?.Program} reshaped to {name}.");
+        }
+        void BarPick(int index)
+        {
+            if (barFor is null || layout.Find(barFor) is not { } spec) return;
+            Log.Line($"Screen controls: {ButtonBar.ScreenRows.SelectMany(r => r).ElementAtOrDefault(index)}.");
+            switch (index)
+            {
+                case 0: // Move: the screen rides along with the gaze until set down
+                    HideBar();
+                    if (GazeAngles() is not { } at) return;
+                    carried = spec.Id;
+                    carryYaw = spec.YawDeg - at.Yaw;
+                    carryPitch = spec.PitchDeg - at.Pitch;
+                    lookClick.Reset();
+                    Notice($"Moving {spec.Name}: turn to place it, then hold still or pinch to set it down", 600);
+                    return;
+                case 1: ChangeScreen(spec.AtDistanceKeepingSize(MathF.Max(0.5f, spec.Distance / 1.2f))); return;
+                case 2: ChangeScreen(spec.AtDistanceKeepingSize(MathF.Min(9f, spec.Distance * 1.2f))); return;
+                case 3: ChangeScreen(spec with { Scale = spec.Scale / 1.12f }); return;
+                case 4: ChangeScreen(spec with { Scale = spec.Scale * 1.12f }); return;
+                case 5:
+                    if (spec.CurveDeg > 0.5f) { Notice("Turn works on flat screens", 2); return; }
+                    float turn = spec.TurnDeg is > -10 and < 10 ? 25f : spec.TurnDeg >= 10 ? -25f : 0f;
+                    ChangeScreen(spec with { TurnDeg = turn }, turn == 0 ? "Facing you" : "Turned");
+                    return;
+                case 6: Reshape(spec); return;
+                case 7:
+                    HideBar();
+                    lastHidden = spec.Id;
+                    lastHiddenAt = clock.Elapsed.TotalSeconds;
+                    ChangeScreen(spec with { Visible = false }, $"{spec.Name} hidden. Hold up an open palm to bring it back");
+                    return;
+                case 8: HandInput.MediaKey(0xB3); Notice("Play / pause", 1); return;
+                case 9: HandInput.MediaKey(0xAE); return;
+                case 10: HandInput.MediaKey(0xAF); return;
+                case 11: ChangeScreen(spec with { Brightness = MathF.Max(0.2f, spec.Brightness - 0.15f) }); return;
+                case 12: ChangeScreen(spec with { Brightness = MathF.Min(1f, spec.Brightness + 0.15f) }); return;
+            }
+        }
+
+        void RedrawCard()
+        {
+            if (card is null) return;
+            string key = cardHighlight.ToString(CultureInfo.InvariantCulture);
+            if (key == cardShownKey) return;
+            cardShownKey = key;
+            Interlocked.Exchange(ref shared.CardPicture, Pictures.Bar(card, cardHighlight))?.Dispose();
+        }
+        void ShowCard()
+        {
+            (float yaw, float pitch) = GazeDirection();
+            card = ButtonBar.StartCard(MathF.IEEERemainder(yaw, 360f), Math.Clamp(pitch, -30f, 30f));
+            cardHighlight = -1;
+            cardShownKey = "";
+            RedrawCard();
+            shared.CardYaw = card.YawDeg;
+            shared.CardPitch = card.PitchDeg;
+            shared.CardVisible = true;
+            cardUntil = clock.Elapsed.TotalSeconds + 10;
+            if (stationary) HoldPictureHere();
+            Log.Line("Start card: Resume or Home.");
+        }
+        void HideCard()
+        {
+            card = null;
+            shared.CardVisible = false;
+        }
+        void CardPick(int index)
+        {
+            HideCard();
+            if (index == 1) EnterHome();
+            else Notice($"{workspace.Current.Name}: your screens are back", 2);
+            Log.Line(index == 1 ? "Start card: Home." : "Start card: Resume.");
+        }
+
+        // A hand's ray on the start card or the controls bar: light the button under it, pick it with a pinch.
+        barTakesRay = (origin, dir, ray, handAt) =>
+        {
+            ButtonBar? target = card ?? bar;
+            if (target is null) return false;
+            float distance = card is not null ? 1.4f : 1.3f;
+            if (EyeDirectionAt(origin, dir, distance) is not { } eye || !target.Covers(eye)) return false;
+            barAimedAt = barSeenAt = clock.Elapsed.TotalSeconds;
+            int lit = target.ButtonAt(eye)?.Index ?? -1;
+            if (card is not null) { if (lit != cardHighlight) { cardHighlight = lit; RedrawCard(); } }
+            else if (lit != barHighlight) { barHighlight = lit; RedrawBar(); }
+            if (pinchClicks.Dragging) HandInput.MouseButton(false);
+            pinchClicks.Reset();
+            if (ray.PinchStarted && lit >= 0)
+            {
+                if (card is not null) CardPick(lit);
+                else BarPick(lit);
+            }
+            shared.Aim = new AimView(handAt + dir * 0.06f, eye * distance, eye, ray.Closeness, false);
+            shared.HandsPinching = ray.Pinching;
+            return true;
+        };
+        afterSetDown = () => { if (stationary) HoldPictureHere(); };
+
+        onSign = sign =>
+        {
+            Log.Line($"Hand sign: {sign}.");
+            switch (sign)
+            {
+                case HandSign.Palm when !blank:
+                    if (lastHidden is { } id && clock.Elapsed.TotalSeconds - lastHiddenAt < 120 && layout.Find(id) is { Visible: false } back)
+                    {
+                        lastHidden = null;
+                        ChangeScreen(back with { Visible = true }, $"{back.Name} is back");
+                        return;
+                    }
+                    Act(Keys.D0);
+                    Notice("Recentred: the way you face is the front", 2);
+                    return;
+                case HandSign.TwoPalms when !blank:
+                    if (!InHome()) EnterHome();
+                    else if (homePanel is null) ShowHomeHere();
+                    else HideHome();
+                    return;
+                case HandSign.Fist:
+                    blank = !blank;
+                    settings.SetBlank(blank);
+                    Publish();
+                    Notice(blank ? "Screens hidden: make a fist again to bring them back" : "Screens back", 3);
+                    return;
+            }
+        };
+
+        void DwellOff()
+        {
+            if (dwellDragging) HandInput.MouseButton(false);
+            dwellDragging = false;
+            lookClick.Reset();
+            shared.Dwell = null;
+        }
+        var glanceTimer = new System.Windows.Forms.Timer(parts) { Interval = 30 };
+        glanceTimer.Tick += (_, _) =>
+        {
+            double time = clock.Elapsed.TotalSeconds;
+            if (gameMode || !tracker.HasPose)
+            {
+                HideBar();
+                HideCard();
+                DwellOff();
+                return;
+            }
+            Vector3 gaze = RoomGaze();
+            var hit = FindRay(Vector3.Zero, gaze);
+
+            // The start card, once: it goes by itself after a while (and you carry on with your screens).
+            if (cardPending && time > 2) { cardPending = false; ShowCard(); }
+            if (card is not null && (time > cardUntil || InHome())) HideCard();
+
+            // The controls bar: appears when you look just below a screen (at nothing else) for a moment, stays while
+            // you look at it or its screen, and goes a moment after you look away.
+            bool barAllowed = view.ScreenControls && !view.LockScreens && !blank && carried is null && card is null;
+            if (!barAllowed) HideBar();
+            else if (bar is not null)
+            {
+                if (bar.Covers(gaze, 1.5f) || hit?.Id == barFor || time - barAimedAt < 1) barSeenAt = time;
+                else if (time - barSeenAt > 1.5) HideBar();
+            }
+            else
+            {
+                string? near = null;
+                if (hit is null && !shared.HomeVisible)
+                    foreach (ScreenSpec s in layout.Zoomed(view.Zoom).Screens)
+                        if (s.Visible && !s.FollowsMe && BarUnder(s).Covers(gaze, 0.5f)) { near = s.Id; break; }
+                if (near != barNearFor) { barNearFor = near; barNearSince = time; }
+                else if (near is not null && time - barNearSince > 0.35) ShowBar(near);
+            }
+
+            // What the gaze is on: a card button, a Home tile, a bar button, or a screen.
+            int cardButton = card?.ButtonAt(gaze)?.Index ?? -1;
+            HomeTile? tile = shared.HomeVisible && homePanel is not null ? homePanel.TileAt(gaze) : null;
+            int barButton = bar is not null && card is null ? bar.ButtonAt(gaze)?.Index ?? -1 : -1;
+            if (time - barAimedAt > 0.5)
+            {
+                if (card is not null && cardButton != cardHighlight) { cardHighlight = cardButton; RedrawCard(); }
+                if (bar is not null && barButton != barHighlight) { barHighlight = barButton; RedrawBar(); }
+            }
+
+            // Look to click: when turned on, and always for setting down a screen being moved and for the start card.
+            bool wanted = (view.LookClick || carried is not null || card is not null) && shared.Aim is null && shared.MenuItems is null;
+            if (!wanted) { DwellOff(); return; }
+            bool onTarget = carried is not null || cardButton >= 0 || tile is not null || barButton >= 0 || (view.LookClick && hit is not null && !blank);
+            float yaw = MathF.Atan2(-gaze.X, -gaze.Z) / DegToRad, pitch = MathF.Asin(Math.Clamp(gaze.Y, -1f, 1f)) / DegToRad;
+            LookPhase before = lookClick.Phase;
+            LookEvent happened = lookClick.Step(yaw, pitch, onTarget, time);
+            if (before == LookPhase.Arming && lookClick.Phase == LookPhase.Deciding)
+            {
+                pressHit = hit;
+                pressOnScreen = carried is null && cardButton < 0 && tile is null && barButton < 0 && hit is not null && view.LookClick;
+            }
+            switch (happened)
+            {
+                case LookEvent.Click:
+                    if (carried is not null) SetDown();
+                    else if (cardButton >= 0) CardPick(cardButton);
+                    else if (tile is { } t) pickHomeTile(t);
+                    else if (barButton >= 0) BarPick(barButton);
+                    else if (pressOnScreen && pressHit is { } p)
+                    {
+                        if (p.Window != IntPtr.Zero) WindowFinder.Activate(p.Window);
+                        PlacePointer(p.Point);
+                        HandInput.MouseButton(true);
+                        HandInput.MouseButton(false);
+                    }
+                    break;
+                case LookEvent.DragStart when pressOnScreen && pressHit is { } p:
+                    if (p.Window != IntPtr.Zero) WindowFinder.Activate(p.Window);
+                    PlacePointer(p.Point);
+                    HandInput.MouseButton(true);
+                    dwellDragging = true;
+                    break;
+                case LookEvent.DragEnd when dwellDragging:
+                    HandInput.MouseButton(false);
+                    dwellDragging = false;
+                    break;
+            }
+            if (dwellDragging && hit is { } h) PlacePointer(h.Point);
+            shared.Dwell = new DwellView(gaze, lookClick.Phase, lookClick.Progress);
+        };
+        glanceTimer.Start();
 
         // Break reminder: a line in the glasses every so many minutes.
         double lastBreak = clock.Elapsed.TotalSeconds;
@@ -1255,7 +2494,7 @@ internal static class LiveApp
                     blank = !blank;
                     settings.SetBlank(blank);
                     Publish();
-                    Notice(blank ? "Screens hidden: open your hand again to bring them back" : "Screens back", 3);
+                    Notice(blank ? "Screens hidden: make a fist to bring them back" : "Screens back", 3);
                     break;
                 case 1:
                     Act(Keys.D0);
@@ -1268,24 +2507,176 @@ internal static class LiveApp
                     UseWorkspace(workspace.Select((workspace.Active + 1) % workspace.Profiles.Count));
                     Notice($"Profile: {workspace.Current.Name}", 2);
                     break;
+                case 4:
+                    Act(Keys.A);
+                    break;
+                case 5:
+                    EnterHome();
+                    break;
+                case 6:
+                    Act(Keys.D);
+                    break;
+                case 7:
+                    view = view with { LockScreens = !view.LockScreens };
+                    settings.SetView(view);
+                    Touch();
+                    Notice(view.LockScreens ? "Screens locked where they are" : "Screens unlocked: hands and controls can move them", 3);
+                    break;
+                case 8:
+                    Act(Keys.I);
+                    break;
             }
         };
+
+        // Game controller (see Gamepad): View + Menu together opens the quick menu in the glasses; the d-pad or left
+        // stick moves along it, A picks, B or the chord again closes it.
+        var pad = new Gamepad();
+        int padHighlight = 1;
+        void PadMenu(bool open)
+        {
+            shared.PadMenu = open;
+            shared.MenuItems = open ? MenuChoices : null;
+            shared.MenuHighlight = padHighlight;
+        }
+        var padTimer = new System.Windows.Forms.Timer(parts) { Interval = 16 };
+        padTimer.Tick += (_, _) =>
+        {
+            if (!view.Gamepad || vrMode || gameMode)
+            {
+                if (shared.PadMenu) PadMenu(false);
+                return;
+            }
+            pad.Poll(clock.Elapsed.TotalSeconds);
+            Gamepad.Buttons p = pad.Pressed;
+            if (p == Gamepad.Buttons.None) return;
+            const Gamepad.Buttons Chord = Gamepad.Buttons.View | Gamepad.Buttons.Menu;
+            bool chord = pad.Holding(Chord) && (p & Chord) != 0;
+            if (!shared.PadMenu)
+            {
+                if (!chord) return;
+                padHighlight = 1;
+                PadMenu(true);
+                Log.Line("Controller quick menu opened.");
+                return;
+            }
+            if (chord || p.HasFlag(Gamepad.Buttons.B)) { PadMenu(false); return; }
+            int n = MenuChoices.Length;
+            if ((p & (Gamepad.Buttons.Left | Gamepad.Buttons.Up)) != 0) padHighlight = (padHighlight + n - 1) % n;
+            if ((p & (Gamepad.Buttons.Right | Gamepad.Buttons.Down)) != 0) padHighlight = (padHighlight + 1) % n;
+            shared.MenuHighlight = padHighlight;
+            if (p.HasFlag(Gamepad.Buttons.A))
+            {
+                int choice = padHighlight;
+                PadMenu(false);
+                menuPick(choice);
+            }
+        };
+        padTimer.Start();
+
+        // Voice commands (see Voice): "Shift, recenter", "Shift, hide", ... Started and stopped with the setting.
+        Voice? voice = null;
+        bool voiceTried = false;
+        void VoiceCommand(string command)
+        {
+            Log.Line($"Voice: {command}.");
+            switch (command)
+            {
+                case "recentre": Recentre(); Notice("Recentred", 2); break;
+                case "hide": blank = true; settings.SetBlank(true); Publish(); Notice("Screens hidden: say \"Shift, show\"", 3); break;
+                case "show": blank = false; settings.SetBlank(false); Publish(); break;
+                case "move": PickUpOrSetDown(); break;
+                case "bigger": Act(Keys.PageUp); break;
+                case "smaller": Act(Keys.PageDown); break;
+                case "game": Act(Keys.G); break;
+                case "hud": Act(Keys.I); break;
+                case "home": if (InHome()) LeaveHome(); else EnterHome(); break;
+                case "settings": ShowSettings(); break;
+                case "profile": menuPick(3); break;
+                case "record": ToggleClip(); break;
+            }
+        }
+        var voiceTimer = new System.Windows.Forms.Timer(parts) { Interval = 1000 };
+        voiceTimer.Tick += (_, _) =>
+        {
+            if (view.Voice && voice is null && !voiceTried)
+            {
+                voiceTried = true; // one try per switch-on: a missing microphone is not asked about every second
+                voice = Voice.TryStart(out string problem);
+                if (voice is null)
+                {
+                    Log.Line("Voice commands: " + problem);
+                    Notice("Voice commands: " + problem, 6);
+                    return;
+                }
+                voice.Heard += command => { try { window.BeginInvoke(() => VoiceCommand(command)); } catch (InvalidOperationException) { } };
+                Log.Line("Voice commands: listening for \"Shift\" and a command.");
+                Notice("Voice on: say \"Shift, recenter\" or \"Shift, hide\"", 4);
+            }
+            else if (!view.Voice)
+            {
+                voiceTried = false;
+                voice?.Dispose();
+                voice = null;
+            }
+        };
+        voiceTimer.Start();
+
+        // The first-run tour: a few lines in the glasses, each waiting until you have tried it (or a while has passed).
+        // Shown once, the first time the glasses are on; Settings > Take the tour shows it again.
+        (string Text, Func<bool> Done, double Seconds)[] tour =
+        [
+            ("Welcome to XrShift. Turn your head: your screens stay where they are in the room", () => false, 7),
+            ($"Press {recentreKey} (or say \"Shift, recenter\") to bring your screens in front of you", () => recentres > tourFrom.Recentres, 25),
+            ("To move a screen: look at it, press Ctrl+Alt+P, look where you want it, press Ctrl+Alt+P again", () => setDowns > tourFrom.SetDowns, 40),
+            ("The glasses' mode button switches Follow and Stationary. Stationary holds your screens rock-steady", () => modeSwitches > tourFrom.Switches, 25),
+            ("Ctrl+Alt+I heads-up info  ·  Ctrl+Alt+S settings  ·  View + Menu on a controller. Enjoy", () => false, 8),
+        ];
+        int tourStep = -1;
+        double tourStepAt = 0, tourWait = 0;
+        void StartTour()
+        {
+            tourFrom = (recentres, setDowns, modeSwitches); // each step waits for something done from now on
+            tourStep = 0;
+            tourStepAt = clock.Elapsed.TotalSeconds;
+            Notice(tour[0].Text, 600);
+            Log.Line("Tour started.");
+        }
+        settings.TourRequested += () => { tourWait = 0; StartTour(); };
+        var tourTimer = new System.Windows.Forms.Timer(parts) { Interval = 250 };
+        tourTimer.Tick += (_, _) =>
+        {
+            double time = clock.Elapsed.TotalSeconds;
+            if (tourStep < 0)
+            {
+                // Starts by itself once: the glasses on (head tracking running) for three seconds, in the scene.
+                if (view.TourDone || !fullScreen || gameMode || vrMode || !tracker.HasPose) { tourWait = 0; return; }
+                if (tourWait == 0) tourWait = time;
+                if (time - tourWait < 3) return;
+                StartTour();
+                return;
+            }
+            (string _, Func<bool> done, double seconds) = tour[tourStep];
+            if (!done() && time - tourStepAt < seconds) return;
+            tourStep++;
+            tourStepAt = time;
+            if (tourStep >= tour.Length)
+            {
+                tourStep = -1;
+                Notice("", 0);
+                if (!view.TourDone) { view = view with { TourDone = true }; Touch(); }
+                Log.Line("Tour finished.");
+                return;
+            }
+            Notice(tour[tourStep].Text, 600);
+        };
+        tourTimer.Start();
 
         void Act(Keys key)
         {
             switch (key)
             {
                 case Keys.D0 or Keys.Home or Keys.Space:
-                    if (stationary)
-                    {
-                        // The room turns so its front is where you look, and the glasses glide the picture there.
-                        tracker.Recenter();
-                        shared.HeldYaw = shared.HeldPitch = 0;
-                        glassesControl.RecentreHeldPicture();
-                        return;
-                    }
-                    if (vrMode) tracker.Recenter(); // the scene is not drawing in VR mode, so recentre here
-                    else lock (gate) recenter = true;
+                    Recentre();
                     return;
                 case Keys.V:
                     SetVrMode(!vrMode);
@@ -1305,6 +2696,10 @@ internal static class LiveApp
                     break;
                 case Keys.K:
                     view = view with { Hands = !view.Hands };
+                    break;
+                case Keys.D:
+                    view = view with { LookClick = !view.LookClick };
+                    Notice(view.LookClick ? "Look to click on: rest your gaze until the rings fill. Ctrl+Alt+D turns it off" : "Look to click off", 3);
                     break;
                 case Keys.P:
                     PickUpOrSetDown();
@@ -1337,6 +2732,23 @@ internal static class LiveApp
                     settings.SetStatusPinned(statusPinned);
                     Publish();
                     return;
+                case Keys.W:
+                    ThrowWindow();
+                    return;
+                case Keys.R:
+                    ToggleClip();
+                    return;
+                case Keys.Enter:
+                    HomeKey();
+                    return;
+                case Keys.I:
+                    view = view with { Hud = !view.Hud };
+                    Notice(view.Hud ? "Heads-up info on" : "Heads-up info off", 2);
+                    break;
+                case Keys.A:
+                    view = view with { EdgeArrows = !view.EdgeArrows };
+                    Notice(view.EdgeArrows ? "Arrows to other screens on" : "Arrows off", 2);
+                    break;
                 case Keys.OemOpenBrackets: view = view with { DelayMs = MathF.Max(ViewSettings.MinDelayMs, view.DelayMs - 2f) }; break;
                 case Keys.OemCloseBrackets: view = view with { DelayMs = MathF.Min(ViewSettings.MaxDelayMs, view.DelayMs + 2f) }; break;
                 case Keys.OemMinus: view = view with { FovDeg = MathF.Max(ViewSettings.MinFovDeg, view.FovDeg - 0.5f) }; break;
@@ -1447,8 +2859,10 @@ internal static class LiveApp
             // A screen whose virtual monitor is away (game mode, another profile) keeps its place and waits.
             int before = layout.Screens.Count;
             Layout beforeLayout = layout;
-            layout = placeNewAtGaze(beforeLayout, LayoutStore.WithScreensFor(layout, AutoAddable(), OpticsFor(view)));
-            if (settled) adding = false;
+            // While playing, monitors come and go (extra monitors removed, SteamVR starting): nothing is added then.
+            // While the extra monitors are being rebuilt, only real monitors are.
+            IReadOnlyList<DisplayInfo> addable = gameMode ? [] : settled ? AutoAddable() : AutoAddable().Where(d => !VirtualMonitors.IsVirtual(d)).ToList();
+            layout = placeNewAtGaze(beforeLayout, LayoutStore.WithScreensFor(layout, addable, OpticsFor(view)));
             Log.Line($"Monitors changed: {sources.Count} to show, {layout.Screens.Count} screens{(layout.Screens.Count > before ? " (new screen added)" : "")}.");
             LineUpDesktops(now);
             ShowVirtual();
@@ -1656,10 +3070,18 @@ internal static class LiveApp
                 heldHead = null;
             }
             scene.SetHands(shared.HandsShown, shared.HandsFrame, shared.HandsPinching, shared.HandsStatus);
-            scene.SetMenu(shared.HandsShown ? shared.MenuItems : null, shared.MenuHighlight);
+            scene.SetMenu(shared.HandsShown || shared.PadMenu ? shared.MenuItems : null, shared.MenuHighlight);
+            scene.SetAim(shared.HandsShown && shared.MenuItems is null ? shared.Aim : null);
+            scene.SetHome(shared.HomeVisible && !now.Blank, shared.HomeYaw, shared.HomePitch, Interlocked.Exchange(ref shared.HomePicture, null));
+            scene.SetBar(false, shared.BarVisible && !now.Blank, shared.BarYaw, shared.BarPitch, Interlocked.Exchange(ref shared.BarPicture, null));
+            scene.SetBar(true, shared.CardVisible, shared.CardYaw, shared.CardPitch, Interlocked.Exchange(ref shared.CardPicture, null));
+            scene.SetDwell(shared.Dwell);
+            scene.SetHud(shared.HudVisible && !now.Blank, Interlocked.Exchange(ref shared.HudPicture, null));
 
-            scene.Look(head, now.View.Dim, now.Blank, dt, now.View.EasyReading);
+            // Peeking at the keyboard only matters in follow mode: in stationary the glasses keep the picture up in the room.
+            scene.Look(head, now.View.Dim, now.Blank, dt, now.View.EasyReading, now.View.PeekDown && !shared.HoldHead);
             scene.PointToHiddenScreens(head, optics, now.View.EdgeArrows);
+            renderer.Stereo = now.View.Wide3D;
             renderer.Draw(head, optics);
 
             if (previewNow0() - ratesAt >= 2)
@@ -1696,16 +3118,23 @@ internal static class LiveApp
         window.FormClosing += (_, _) => presenter.Stop();
         try
         {
+            CatchWindowErrors();
             Application.Run(window);
         }
         finally
         {
             s_show = null;
             presenter.Stop();
+            voice?.Dispose();
         }
         Exception? windowError = s_windowError;
 
         // ---- shutting down -------------------------------------------------------------------------
+        if (clip is { } unfinished)
+        {
+            presenter.Recorder = null;
+            unfinished.Dispose(); // finishes the file with what was recorded
+        }
         cursorTimer.Stop();
         handTimer.Stop();
         LetGo(); // never leave the mouse button held down
@@ -1738,6 +3167,13 @@ internal static class LiveApp
         (double average, double min, double max, long timed) = presenter.PoseToScreen;
         if (timed > 0)
             Log.Line($"Head pose to screen: {average:F1} ms on average ({min:F1} to {max:F1}) over {timed} frames.");
+        // The gyro offset as learned today starts the next run: it drifts least from there.
+        if (live && tracker.BiasKnown && (tracker.BiasUpdates > 0 || tracker.WornBiasUpdates >= 600))
+        {
+            try { TrackingConfig.SaveGyroBias(tracker.GyroBias); } catch (IOException) { }
+        }
+        Log.Line(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"Gyro offset {tracker.GyroBias.Length() * 180 / MathF.PI:F3} deg/s; learned {tracker.BiasUpdates} times at rest and {tracker.WornBiasUpdates} times while worn."));
         Log.Line($"Head tracking {link.Parser.SamplesParsed} samples, last reading {trackHz:F0} Hz. " +
             $"{layout.Screens.Count} screens, {scene.LiveCount} live, {scene.Updates} picture updates.");
         Log.Line($"Ended with glasses delay {view.DelayMs:F1} ms, view angle {view.FovDeg:F1}, level {view.LevelDeg:F2}, lean {view.RollDeg:F2} degrees{(savedNow ? " (saved)" : "")}.");

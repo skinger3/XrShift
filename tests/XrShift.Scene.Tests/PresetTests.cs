@@ -97,6 +97,20 @@ public class PresetTests
     }
 
     [Fact]
+    public void ARoomPutsOneScreenAheadOneEachSideAndHidesTheRest()
+    {
+        Layout four = Three().Add(new ScreenSpec { Id = "far", YawDeg = -150, Scale = 0.6f });
+        Layout room = Presets.Arrange(four, Arrangement.Room, Hd, Optics, mainId: "b");
+        ScreenSpec main = room.Find("b")!, left = room.Find("a")!, right = room.Find("c")!;
+        Assert.True(main.Visible && main.YawDeg == 0 && main.PitchDeg == 0);
+        Assert.Equal(60f, left.YawDeg);   // a was on the left, stays on the left
+        Assert.Equal(-60f, right.YawDeg);
+        Assert.True(left.Visible && right.Visible && left.Scale > 0.6f && left.Scale == main.Scale);
+        Assert.False(room.Find("far")!.Visible);
+        Assert.False(room.Find("hidden")!.Visible);
+    }
+
+    [Fact]
     public void ATvSizeInInchesComesOutAsAsked()
     {
         var tv = new ScreenSpec { Distance = 2.5f }.WithDiagonalInches(55, 1920, 1080, Optics);
@@ -120,5 +134,35 @@ public class PresetTests
         }
         // Turned +40: the right edge is further away than the left.
         Assert.True(panel.LocalPoint(0.5f, 0).Z < panel.LocalPoint(-0.5f, 0).Z);
+    }
+
+    [Fact]
+    public void SwitchingModesKeepsTheSameScreensEachWhereThatModeHadIt()
+    {
+        string laptop = ScreenSpec.DisplaySource(@"\?\DISPLAY#LAP#1"), extra = ScreenSpec.DisplaySource(@"\?\DISPLAY#PSCCDD0#1"), more = ScreenSpec.DisplaySource(@"\?\DISPLAY#PSCCDD0#2");
+        string teams = ScreenSpec.WindowSource("Teams", "Chat"), notes = ScreenSpec.WindowSource("Notepad", "x");
+        var follow = new Layout { Screens = [new ScreenSpec { Source = laptop, YawDeg = 0 }, new ScreenSpec { Source = extra, YawDeg = 50 }, new ScreenSpec { Source = teams, YawDeg = -50 }] };
+        var stationary = new Layout { Screens = [new ScreenSpec { Source = laptop, YawDeg = 10, Scale = 0.9f }, new ScreenSpec { Source = more, YawDeg = 90 }, new ScreenSpec { Source = notes, YawDeg = -90 }] };
+        Layout next = Presets.ForMode(follow, stationary);
+        // The same monitors as the mode left (no monitor made or removed); its own window kept.
+        Assert.Equal([laptop, extra, teams, notes], next.Screens.Select(s => s.Source));
+        Assert.Equal(10, next.Screens[0].YawDeg);  // this mode's own place
+        Assert.Equal(50, next.Screens[1].YawDeg);  // never placed here: from the other mode
+        // The first time: the other mode's screens as they are.
+        Assert.Same(follow, Presets.ForMode(follow, null));
+    }
+
+    [Fact]
+    public void ASqueezedLayoutTakesItsPlacesFromTheOtherMode()
+    {
+        string a = ScreenSpec.DisplaySource("A"), b = ScreenSpec.DisplaySource("B");
+        var follow = new Layout { Screens = [new ScreenSpec { Source = a, YawDeg = 0, Scale = 0.94f }, new ScreenSpec { Source = b, YawDeg = 50, Scale = 0.94f }] };
+        var squeezed = new Layout { Screens = [new ScreenSpec { Source = a, YawDeg = -2, Scale = 0.2f, Distance = 3.9f }, new ScreenSpec { Source = b, YawDeg = 3, Scale = 0.2f, Distance = 4.2f, Visible = false }, new ScreenSpec { Source = b + "x", Scale = 0.2f }] };
+        Assert.True(Presets.IsSqueezed(squeezed));
+        Layout next = Presets.ForMode(follow, squeezed);
+        Assert.All(next.Screens, s => Assert.Equal(0.94f, s.Scale));
+        Assert.Equal(50, next.Screens[1].YawDeg);
+        Assert.False(next.Screens[1].Visible); // hidden stays hidden
+        Assert.False(Presets.IsSqueezed(next));
     }
 }

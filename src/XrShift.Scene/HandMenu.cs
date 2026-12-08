@@ -3,30 +3,45 @@ using System.Numerics;
 namespace XrShift.Scene;
 
 /// <summary>What a hand is doing, read from MediaPipe's 21 points.</summary>
-public enum HandShape { None, Open, Fist, Other }
+public enum HandShape { None, Open, Fist, Other, ThumbUp, Point }
 
 public static class HandShapes
 {
     /// <summary>
     /// Open: all four fingers stretched out and thumb and index apart (a flat hand, palm out). Fist: all four
-    /// folded. A finger counts as stretched when its tip is clearly further from the wrist than its middle joint.
+    /// folded. Thumb up: all four folded and the thumb standing up clear of them. Point: only the index finger
+    /// stretched. A finger counts as stretched when its tip is clearly further from the wrist than its middle joint.
     /// </summary>
-    public static HandShape Of(IReadOnlyList<Vector3>? p)
+    /// <param name="upsideDown">The camera picture is upside down (then "up" is down in it).</param>
+    public static HandShape Of(IReadOnlyList<Vector3>? p, bool upsideDown = false)
     {
         if (p is null || p.Count < 21) return HandShape.None;
         static Vector2 F(Vector3 v) => new(v.X, v.Y);
         float size = Vector2.Distance(F(p[0]), F(p[9]));
         if (size < 0.02f) return HandShape.None;
         int stretched = 0, folded = 0;
+        bool indexOut = false;
+        bool othersFolded = true;
         foreach ((int tip, int joint) in new[] { (8, 6), (12, 10), (16, 14), (20, 18) })
         {
             float tipOut = Vector2.Distance(F(p[tip]), F(p[0])), jointOut = Vector2.Distance(F(p[joint]), F(p[0]));
-            if (tipOut > jointOut * 1.15f) stretched++;
-            else if (tipOut < jointOut * 0.95f) folded++;
+            bool isOut = tipOut > jointOut * 1.15f, isIn = tipOut < jointOut * 0.95f;
+            if (isOut) stretched++;
+            else if (isIn) folded++;
+            if (tip == 8) indexOut = isOut;
+            else if (!isIn) othersFolded = false;
         }
         bool thumbApart = Vector2.Distance(F(p[4]), F(p[8])) / size > 0.5f;
         if (stretched == 4 && thumbApart) return HandShape.Open;
-        if (folded == 4) return HandShape.Fist;
+        if (folded == 4)
+        {
+            // The thumb stands clear above the folded fingers: tip well away from the index knuckle, above it, and stretched.
+            float up = (upsideDown ? p[4].Y - p[5].Y : p[5].Y - p[4].Y) / size;
+            bool thumbOut = Vector2.Distance(F(p[4]), F(p[5])) / size > 0.55f
+                && Vector2.Distance(F(p[4]), F(p[0])) > Vector2.Distance(F(p[3]), F(p[0]));
+            return thumbOut && up > 0.35f ? HandShape.ThumbUp : HandShape.Fist;
+        }
+        if (indexOut && othersFolded) return HandShape.Point;
         return HandShape.Other;
     }
 }
@@ -41,6 +56,10 @@ public sealed class HandMenu
     public HandMenu(int items) => Items = Math.Max(1, items);
 
     public int Items { get; }
+    /// <summary>The hand shape that, held still, opens the menu.</summary>
+    public HandShape Opener { get; init; } = HandShape.Open;
+    /// <summary>The camera picture is upside down.</summary>
+    public bool UpsideDown { get; set; }
     /// <summary>How long the open hand must stay still to open the menu, seconds.</summary>
     public double HoldSeconds { get; init; } = 0.6;
     /// <summary>How far (picture widths) the hand may drift while holding still.</summary>
@@ -64,7 +83,7 @@ public sealed class HandMenu
     {
         if (!IsOpen)
         {
-            if (HandShapes.Of(points) != HandShape.Open) { _holdFrom = null; return null; }
+            if (HandShapes.Of(points, UpsideDown) != Opener) { _holdFrom = null; return null; }
             Vector2 palm = Palm(points!);
             if (_holdFrom is not { } from || Vector2.Distance(from, palm) > StillLimit)
             {
@@ -88,7 +107,7 @@ public sealed class HandMenu
             return null;
         }
         _lastSeen = time;
-        if (HandShapes.Of(points) == HandShape.Fist) { Close(); return null; }
+        if (HandShapes.Of(points, UpsideDown) == HandShape.Fist) { Close(); return null; }
         if (pinchStarted)
         {
             int chosen = Highlight;

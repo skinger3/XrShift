@@ -4,5 +4,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
+    <!-- The .NET SDK's own analyzers at the recommended level: flags outdated, risky or wasteful code at every build.
+         Left out: StringBuilder in Windows calls (CA1838), concrete-type and static-member suggestions (CA1859, CA1822). -->
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <NoWarn>$(NoWarn);CA1838;CA1859;CA1822</NoWarn>
   </PropertyGroup>
 </Project>

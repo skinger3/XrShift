@@ -44,6 +44,27 @@ public sealed class OrientationFilter
     /// <summary>Once a bias is known, a still reading further than this (rad/s) from it is treated as slow motion.</summary>
     public float BiasStep { get; set; } = 0.02f;
 
+    /// <summary>
+    /// Learning while worn. A head is never desk-still, so the check above almost never passes once the glasses
+    /// are on, and the offset left over from the start (it changes as the glasses warm up) turns into screens
+    /// sliding sideways over the hours. A quiet head only jitters around a fixed direction, so a second in which
+    /// it barely moves (100 ms averages within <see cref="WornGyroSpread"/>, and their mean within
+    /// <see cref="WornStep"/> of the offset known so far) still says where the offset is: each such second nudges
+    /// it by <see cref="WornRate"/> per 100 ms, so it follows a slow change over a minute or so of quiet time
+    /// while a short slow turn barely moves it.
+    /// </summary>
+    public bool LearnWhileWorn { get; set; } = true;
+    /// <summary>About 2 deg/s.</summary>
+    public float WornGyroSpread { get; set; } = 0.035f;
+    /// <summary>About 0.5 deg/s.</summary>
+    public float WornStep { get; set; } = 0.0087f;
+    public float WornRate { get; set; } = 0.002f;
+    /// <summary>How many times the offset was nudged while worn.</summary>
+    public int WornUpdates { get; private set; }
+    const int WornSeedBlocks = 300;
+    Vector3 _wornSeedSum;
+    int _wornSeedCount;
+
     /// <summary>Rotation from sensor axes to a gravity-aligned world (Z up, heading arbitrary).</summary>
     public Quaternion Orientation { get; private set; } = Quaternion.Identity;
     public Vector3 GyroBias { get; private set; }
@@ -134,8 +155,30 @@ public sealed class OrientationFilter
         _blockTime = 0;
         if (_blocksFilled < BlockCount) return;
 
-        if (Spread(_gyroBlocks, out Vector3 gyroMean) > StillGyroSpread) return;
-        if (Spread(_accelBlocks, out _) > StillAccelSpread) return;
+        float gyroSpread = Spread(_gyroBlocks, out Vector3 gyroMean);
+        if (gyroSpread > StillGyroSpread || Spread(_accelBlocks, out _) > StillAccelSpread)
+        {
+            if (!LearnWhileWorn || gyroSpread > WornGyroSpread) return;
+            if (BiasKnown)
+            {
+                if ((gyroMean - GyroBias).Length() > WornStep) return;
+                GyroBias = Vector3.Lerp(GyroBias, gyroMean, WornRate);
+                WornUpdates++;
+            }
+            else
+            {
+                // Never measured on this PC and worn from the start: average quiet moments until there are
+                // 30 seconds of them, which irons out the jitter, and start from that.
+                _wornSeedSum += gyroMean;
+                if (++_wornSeedCount >= WornSeedBlocks)
+                {
+                    GyroBias = _wornSeedSum / _wornSeedCount;
+                    BiasKnown = true;
+                    WornUpdates++;
+                }
+            }
+            return;
+        }
 
         if (!BiasKnown)
         {

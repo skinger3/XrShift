@@ -63,6 +63,42 @@ internal sealed record ViewSettings
     public bool EdgeArrows { get; init; } = true;
     /// <summary>Reading without glasses or contacts: 0 = off, 1 = strongest sharpening and contrast.</summary>
     public float EasyReading { get; init; }
+    /// <summary>Follow mode: looking down past the screens fades them out, so you can see the keyboard and desk.
+    /// Off by default: it only helps with the glasses' own dimming set to clear, which XrShift cannot change.</summary>
+    public bool PeekDown { get; init; }
+    /// <summary>Hand gestures: point with a ray from the hand and pinch to click (true), or steer like a touchpad (false).</summary>
+    public bool HandAim { get; init; } = true;
+    /// <summary>How wide the glasses' camera sees, degrees: lines the hand's ray up with what it points at.</summary>
+    public float CameraFovDeg { get; init; } = 70f;
+    public const float MinCameraFovDeg = 40, MaxCameraFovDeg = 120;
+    /// <summary>The camera picture arrives upside down.</summary>
+    public bool CameraFlipped { get; init; }
+    /// <summary>Look to click: rest your gaze on something until the rings fill to click it, no hands needed.</summary>
+    public bool LookClick { get; init; }
+    /// <summary>Look just below a screen and its controls appear there (move, size, turn, hide, play and volume).</summary>
+    public bool ScreenControls { get; init; } = true;
+    /// <summary>Screens stay where they are: hands and the controls cannot move or resize them.</summary>
+    public bool LockScreens { get; init; }
+    /// <summary>Help for the hand camera in poor light: 0 off, 1 lift dark pictures, 2 strong.</summary>
+    public int HandLight { get; init; } = 1;
+    /// <summary>
+    /// VR games run at half the glasses' refresh (60 frames a second on 120 Hz), each frame shown twice: half the
+    /// work for the graphics card, so the game keeps up instead of skipping frames.
+    /// </summary>
+    public bool VrSteady { get; init; } = true;
+    /// <summary>Heads-up strip at the top of the view: time, battery, what is playing, how busy the PC is.</summary>
+    public bool Hud { get; init; }
+    /// <summary>Spoken commands through Windows' own offline speech recognition ("screens, recentre").</summary>
+    public bool Voice { get; init; }
+    /// <summary>A game controller can drive XrShift: View + Menu together opens the quick menu in the glasses.</summary>
+    public bool Gamepad { get; init; } = true;
+    /// <summary>The first-run tour in the glasses has been seen.</summary>
+    public bool TourDone { get; init; }
+    /// <summary>
+    /// When the glasses show a desktop twice as wide (3840x1080), it is their 3D mode: draw a picture per eye. Off for
+    /// glasses whose 3840x1080 is a flat ultrawide picture.
+    /// </summary>
+    public bool Wide3D { get; init; } = true;
     public const float MinHeldFovDeg = 30, MaxHeldFovDeg = 150;
 
     public static ViewSettings Default { get; } = new();
@@ -87,14 +123,14 @@ internal sealed record ViewSettings
     }
 
     public string ToText() => string.Create(CultureInfo.InvariantCulture,
-        $"delay={DelayMs:F1};fov={FovDeg:F2};level={LevelDeg:F2};roll={RollDeg:F2};ruler={(Ruler ? 1 : 0)};look={(LookPointer ? (LookFollow ? 2 : 1) : 0)};focus={(LookFocus ? 1 : 0)};zoom={Zoom:F2};dim={(Dim ? 1 : 0)};drift={(Follow ? 1 : 0)};break={BreakMinutes};hands={(Hands ? 1 : 0)};held={HeldFovDeg:F1};arrows={(EdgeArrows ? 1 : 0)};easy={EasyReading:F2}");
+        $"delay={DelayMs:F1};fov={FovDeg:F2};level={LevelDeg:F2};roll={RollDeg:F2};ruler={(Ruler ? 1 : 0)};look={(LookPointer ? (LookFollow ? 2 : 1) : 0)};focus={(LookFocus ? 1 : 0)};zoom={Zoom:F2};dim={(Dim ? 1 : 0)};drift={(Follow ? 1 : 0)};break={BreakMinutes};hands={(Hands ? 1 : 0)};held={HeldFovDeg:F1};arrows={(EdgeArrows ? 1 : 0)};easy={EasyReading:F2};peek={(PeekDown ? 1 : 0)};aim={(HandAim ? 1 : 0)};camfov={CameraFovDeg:F1};camflip={(CameraFlipped ? 1 : 0)};lookclick={(LookClick ? 1 : 0)};bar={(ScreenControls ? 1 : 0)};lock={(LockScreens ? 1 : 0)};light={HandLight};vrsteady={(VrSteady ? 1 : 0)};hud={(Hud ? 1 : 0)};voice={(Voice ? 1 : 0)};pad={(Gamepad ? 1 : 0)};tour={(TourDone ? 1 : 0)};wide3d={(Wide3D ? 1 : 0)}");
 
     /// <summary>Reads the saved text. Settings added in later versions may be missing; the two original ones may not.</summary>
     public static bool TryParse(string text, out ViewSettings settings)
     {
         settings = Default;
         float? delay = null, fov = null;
-        float level = 0, roll = 0, ruler = 0, look = 0, focus = 0, zoom = 1, dimmed = 0, drift = 0, rest = 0, hands = 0, held = DisplayOptics.OnePro.HorizontalFovDeg, arrows = 1, easy = 0;
+        float level = 0, roll = 0, ruler = 0, look = 0, focus = 0, zoom = 1, dimmed = 0, drift = 0, rest = 0, hands = 0, held = DisplayOptics.OnePro.HorizontalFovDeg, arrows = 1, easy = 0, peek = 0, aim = 1, camfov = 70, camflip = 0, lookclick = 0, bar = 1, locked = 0, light = 1, vrsteady = 1, hud = 0, voice = 0, pad = 1, tour = 0, wide3d = 1;
         foreach (string part in text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             string[] kv = part.Split('=');
@@ -117,6 +153,20 @@ internal sealed record ViewSettings
                 case "held": held = value; break;
                 case "arrows": arrows = value; break;
                 case "easy": easy = value; break;
+                case "peek": peek = value; break;
+                case "aim": aim = value; break;
+                case "camfov": camfov = value; break;
+                case "camflip": camflip = value; break;
+                case "lookclick": lookclick = value; break;
+                case "bar": bar = value; break;
+                case "lock": locked = value; break;
+                case "light": light = value; break;
+                case "vrsteady": vrsteady = value; break;
+                case "hud": hud = value; break;
+                case "voice": voice = value; break;
+                case "pad": pad = value; break;
+                case "tour": tour = value; break;
+                case "wide3d": wide3d = value; break;
                 default: return false;
             }
         }
@@ -140,6 +190,20 @@ internal sealed record ViewSettings
             HeldFovDeg = Math.Clamp(held, MinHeldFovDeg, MaxHeldFovDeg),
             EdgeArrows = arrows != 0,
             EasyReading = Math.Clamp(easy, 0f, 1f),
+            PeekDown = peek != 0,
+            HandAim = aim != 0,
+            CameraFovDeg = Math.Clamp(camfov, MinCameraFovDeg, MaxCameraFovDeg),
+            CameraFlipped = camflip != 0,
+            LookClick = lookclick != 0,
+            ScreenControls = bar != 0,
+            LockScreens = locked != 0,
+            HandLight = (int)Math.Clamp(light, 0, 2),
+            VrSteady = vrsteady != 0,
+            Hud = hud != 0,
+            Voice = voice != 0,
+            Gamepad = pad != 0,
+            TourDone = tour != 0,
+            Wide3D = wide3d != 0,
         };
         return true;
     }
@@ -180,9 +244,17 @@ internal static class LayoutStore
             List<ScreenSpec> stale = layout.Screens.Where(s => s.DisplayName is { } id && id.Contains("#MTT1337#", StringComparison.OrdinalIgnoreCase)).ToList();
             foreach (ScreenSpec s in stale) layout = layout.Remove(s.Id);
         }
+        // A monitor Windows lists without a hardware id is one passing through while monitors are rebuilt (seen
+        // as DISPLAY9 to 11, without one, when game mode removed the extra monitors). Its name means nothing later, so it
+        // gets no screen, and screens left over from one are dropped once it is gone.
+        bool idsKnown = sources.Any(d => d.Id.Contains('#')); // on a PC where Windows gives none, every monitor counts
+        bool Passing(string id) => idsKnown && !id.Contains('#');
+        var connected = sources.Select(d => d.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (ScreenSpec ghost in layout.Screens.Where(s => s.DisplayName is { } id && Passing(id) && !connected.Contains(id)).ToList())
+            layout = layout.Remove(ghost.Id);
         foreach (DisplayInfo display in sources.OrderByDescending(d => d.Primary))
         {
-            if (layout.Shows(display.Id)) continue;
+            if (layout.Shows(display.Id) || Passing(display.Id)) continue;
             // Friendly names: people know "Laptop screen", not the panel's model number.
             string name = display.Primary && !display.IsGlasses ? "Laptop screen"
                 : VirtualMonitors.IsVirtual(display) ? $"Extra monitor {layout.Screens.Count(s => VirtualMonitors.IsVirtualId(s.DisplayName)) + 1}"

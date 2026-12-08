@@ -337,7 +337,7 @@ internal sealed class SliderRow : Control
 
         using (Font number = Ui.Mono(10.5f))
         using (var value = new SolidBrush(Enabled ? Ui.Ink : Ui.Faint))
-            g.DrawString((MathF.Abs(_value) < 0.5f * MathF.Pow(10, -Decimals) ? 0f : _value).ToString("F" + Decimals) + Unit, number, value, new RectangleF(track.Right + 8 * d, 0, Width - track.Right - 8 * d, Height),
+            g.DrawString((MathF.Abs(_value) < 0.5f * MathF.Pow(10, -Decimals) ? 0f : _value).ToString("F" + Decimals, System.Globalization.CultureInfo.CurrentCulture) + Unit, number, value, new RectangleF(track.Right + 8 * d, 0, Width - track.Right - 8 * d, Height),
                 new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap });
 
         using (var trackBrush = new SolidBrush(Ui.Line)) g.FillRectangle(trackBrush, track);

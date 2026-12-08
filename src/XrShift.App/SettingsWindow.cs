@@ -34,7 +34,13 @@ internal sealed class SettingsWindow : Form
 
     // Frame.
     readonly NavRail _rail = new();
-    readonly AuroraPanel _homePage = new(), _handsPage = new(), _gamesPage = new(), _settingsPage = new();
+    readonly AuroraPanel _homePage = new(), _handsPage = new(), _gamesPage = new(), _settingsPage = new(), _xrHomePage = new();
+    // The XR Home page: the steps to get it going (with what is done already), its own copies of the hand settings,
+    // the camera picture, and how to use it.
+    readonly Label _xhStep1 = new(), _xhStep2 = new(), _xhStep3 = new();
+    readonly PillButton _xhStart = new(), _xhHands = new(), _xhRay = new(), _xhFlip = new(), _xhLook = new(), _xhLight0 = new(), _xhLight1 = new(), _xhLight2 = new(), _xhFront = new();
+    readonly PictureBox _xhCamera = new() { SizeMode = PictureBoxSizeMode.Zoom };
+    bool _homeOn;
     readonly System.Windows.Forms.Panel _screensPage = new();
     readonly System.Windows.Forms.Panel _profileBar = new();
     readonly PillButton _live = new(), _modeChip = new(), _guide = new();
@@ -59,21 +65,29 @@ internal sealed class SettingsWindow : Form
     readonly PillButton _tabScreen = new(), _tabRoom = new();
     readonly System.Windows.Forms.Panel _pageScreen = new(), _pageStationary = new(), _pageFollow = new();
     readonly TextBox _name = new();
-    readonly PillButton _source = new(), _visible = new(), _follows = new(), _sizes = new(), _shape = new(), _rate = new();
+    readonly PillButton _source = new(), _visible = new(), _follows = new(), _sizes = new(), _shape = new(), _rate = new(), _reading = new(), _sbs = new();
+    static readonly string[] ReadingNames = ["Reading: normal", "Reading: dark", "Reading: crisp"];
     readonly SliderRow _side, _height, _size, _depth, _turn, _curve, _tilt, _bright;
     readonly PillButton _pointerOff = new(), _pointerJump = new(), _pointerFollow = new(), _focus = new(), _toGaze = new();
     readonly SliderRow _zoom, _held;
     readonly PillButton _dim = new(), _blank = new(), _place = new(), _recentre = new(), _drift = new();
-    readonly PillButton _fit = new(), _putHere = new();
+    readonly PillButton _putHere = new();
 
     // Hands.
-    readonly PillButton _hands = new();
+    readonly PillButton _hands = new(), _aimMode = new(), _camFlip = new();
+    readonly PillButton _vrSteady = new();
+    readonly PillButton _lookClick = new(), _barOn = new(), _lockOn = new(), _lightOff = new(), _lightOn = new(), _lightStrong = new();
+    SliderRow? _camFov;
     readonly Label _handState = new();
+    readonly PictureBox _cameraView = new() { SizeMode = PictureBoxSizeMode.Zoom };
+    readonly Label _cameraNote = new();
+    int _cameraCount = -1;
 
     // Settings.
     SliderRow _delay = null!, _fov = null!, _level = null!, _roll = null!, _easy = null!; // made on the Settings page
     readonly PillButton _bigger = new();
-    readonly PillButton _status = new(), _ruler = new(), _arrows = new(), _break = new(), _autostart = new(), _quit = new(), _github = new();
+    readonly PillButton _status = new(), _ruler = new(), _arrows = new(), _arrowsRoom = new(), _arrowsFollow = new(), _peek = new(), _break = new(), _autostart = new(), _quit = new(), _github = new(), _record = new(), _clips = new(), _xrHome = new(),
+        _hud = new(), _voice = new(), _pad = new(), _wide3d = new(), _bestGuide = new(), _tour = new();
 
     readonly List<SourceChoice> _choices = [];
     readonly string _defaultHint;
@@ -91,9 +105,14 @@ internal sealed class SettingsWindow : Form
     public event Action<bool>? StatusPinnedChanged;
     public event Action? RecentreRequested;
     public event Action? PlaceRequested;
-    public event Action? FitRequested;
+    /// <summary>The first-run tour in the glasses, again.</summary>
+    public event Action? TourRequested;
     public event Action? PutHereRequested;
     public event Action? MouseToGazeRequested;
+    /// <summary>Start or stop recording a clip of what the glasses show.</summary>
+    public event Action? RecordRequested;
+    /// <summary>Into or out of XR Home.</summary>
+    public event Action? HomeRequested;
     public event Action? QuitRequested;
     public event Action<int>? ProfileSelected;
     public event Action? ProfileAddRequested;
@@ -122,7 +141,7 @@ internal sealed class SettingsWindow : Form
         _layout = layout;
         _view = view;
         _sources = sources;
-        _defaultHint = $"{recentreKey} recentre  ·  Ctrl+Alt+S this window  ·  Ctrl+Alt+P put a screen where you look\n" +
+        _defaultHint = $"{recentreKey} recentre  ·  Ctrl+Alt+S this window  ·  Ctrl+Alt+P move a screen  ·  Ctrl+Alt+I heads-up\n" +
                        "Ctrl+Alt+L pointer  ·  Ctrl+Alt+PgUp / PgDn zoom  ·  Ctrl+Alt+B hide all\n" +
                        "Ctrl+Alt+G plain screen  ·  Ctrl+Alt+V VR  ·  Ctrl+Alt+Q or X quits";
 
@@ -140,6 +159,7 @@ internal sealed class SettingsWindow : Form
         // ---- side menu --------------------------------------------------------------------------
         _rail.SetBounds(0, 0, Rail, WindowHeight);
         _rail.Add("", "Home");
+        _rail.Add("", "XR Home");
         _rail.Add("", "Screens");
         _rail.Add("", "Hands");
         _rail.Add("", "Games");
@@ -164,7 +184,7 @@ internal sealed class SettingsWindow : Form
         Place(_guide, this, "?", Rail + ContentWidth - 16 - 40, 15, 40, 34, PillButton.Looks.Ghost, "The short guide: the modes and how to add screens.");
         _guide.Click += (_, _) => { ShowSection(0); _welcome.Visible = true; _welcome.BringToFront(); };
 
-        foreach (Control page in new Control[] { _homePage, _screensPage, _handsPage, _gamesPage, _settingsPage })
+        foreach (Control page in new Control[] { _homePage, _xrHomePage, _screensPage, _handsPage, _gamesPage, _settingsPage })
         {
             page.SetBounds(Rail, TopBar, ContentWidth, PageHeight);
             page.Visible = false;
@@ -172,6 +192,7 @@ internal sealed class SettingsWindow : Form
         }
 
         BuildHome();
+        BuildXrHome();
 
         // ---- Screens: the room ---------------------------------------------------------------------
         _screensPage.BackColor = Ui.Inspector;
@@ -182,7 +203,7 @@ internal sealed class SettingsWindow : Form
         {
             if (_selected != id) { _selected = id; Refill(); }
             Change(s => s with { YawDeg = yaw, PitchDeg = pitch });
-            Quietly(() => { _side.Value = -yaw; _height.Value = pitch; });
+            Quietly(() => { if (_side is not null) _side.Value = -yaw; if (_height is not null) _height.Value = pitch; });
         };
         _space.Resized += (id, scale) =>
         {
@@ -251,7 +272,7 @@ internal sealed class SettingsWindow : Form
         _virtualNote.Font = Ui.Mono(8.5f);
         _virtualNote.Visible = false;
 
-        int px = ViewWidth - 16 - 5 * 78 + 6;
+        int px = ViewWidth - 16 - 6 * 68 + 6;
         foreach ((string text, Arrangement how, string hint) in new[]
         {
             ("Row", Arrangement.Row, "All shown screens side by side at eye level."),
@@ -259,12 +280,13 @@ internal sealed class SettingsWindow : Form
             ("2 rows", Arrangement.TwoRows, "One row at eye level, the rest in a row above."),
             ("Focus", Arrangement.Focus, "The selected screen straight ahead at full size, the others smaller beside it."),
             ("Cinema", Arrangement.Cinema, "The selected screen big and gently curved straight ahead; the others are hidden (show them again on the Screen tab)."),
+            ("Room", Arrangement.Room, "The selected screen in front of you and one on each side, all full size: turn to each. The others are hidden. A calm start for stationary mode."),
         })
         {
             var preset = new PillButton();
-            Place(preset, _space, text, px, dockY, 72, 36, PillButton.Looks.Ghost, hint + " It rearranges this profile; to keep the old one, make a copy first with +.");
+            Place(preset, _space, text, px, dockY, 62, 36, PillButton.Looks.Ghost, hint + " It rearranges this profile; to keep the old one, make a copy first with +.");
             preset.Click += (_, _) => Arrange(how);
-            px += 78;
+            px += 68;
         }
 
         // ---- Screens: the inspector ------------------------------------------------------------------
@@ -341,6 +363,15 @@ internal sealed class SettingsWindow : Form
         Place(_rate, _pageScreen, "60 Hz", 252, y, 108, 32, PillButton.Looks.Solid,
             "For an extra monitor: 60 Hz for reading, easy on the graphics card. 120 Hz for a screen you play on.");
         _rate.Click += (_, _) => Change(s => s with { RefreshHz = s.RefreshHz >= 100 ? 0 : 120 });
+        y += 40;
+        Place(_reading, _pageScreen, ReadingNames[0], 20, y, 226, 32, PillButton.Looks.Solid,
+            "Reading mode for this screen. Dark turns white pages dark and keeps the colours, easy on the eyes for tickets " +
+            "and documents. Crisp makes small text sharper and adds contrast. Click to go through them.");
+        _reading.Click += (_, _) => Change(s => s with { Reading = (s.Reading + 1) % 3 });
+        Place(_sbs, _pageScreen, "3D video", 252, y, 108, 32, PillButton.Looks.Solid,
+            "For a side-by-side 3D movie on this screen: each eye sees its own half. Switch the glasses to their 3D mode " +
+            "in their own menu for depth; without it you see the left half, the right shape.");
+        _sbs.Click += (_, _) => Change(s => s with { SideBySide = !s.SideBySide });
 
         // Follow options.
         y = 6;
@@ -371,7 +402,7 @@ internal sealed class SettingsWindow : Form
         Place(_blank, _pageFollow, "Hide all", 132, y, 106, 32, PillButton.Looks.Solid, "Hides every screen so you see the room. Ctrl+Alt+B.");
         _blank.Click += (_, _) => { _blank.On = !_blank.On; BlankChanged?.Invoke(_blank.On); };
         Place(_place, _pageFollow, "Pick up", 244, y, 116, 32, PillButton.Looks.Ghost,
-            "Picks up the screen you are looking at: turn your head to carry it, then Ctrl+Alt+P to set it down.");
+            "Picks up the screen you are looking at: turn your head to carry it, then Ctrl+Alt+P to set it down. Ctrl+Alt+P.");
         _place.Click += (_, _) => PlaceRequested?.Invoke();
         y += 40;
         Place(_recentre, _pageFollow, "Recentre", 20, y, 106, 32, PillButton.Looks.Ghost, $"Makes the way you face now straight ahead. {recentreKey}.");
@@ -379,30 +410,43 @@ internal sealed class SettingsWindow : Form
         Place(_drift, _pageFollow, "Drift after me", 132, y, 140, 32, PillButton.Looks.Solid,
             "Turn far away and the screens drift after you, then settle in front again. Off, they stay where you put them.");
         _drift.Click += (_, _) => ChangeView(s => s with { Follow = !s.Follow });
+        y += 40;
+        Place(_arrowsFollow, _pageFollow, "Arrows to other screens", 20, y, 230, 32, PillButton.Looks.Solid,
+            "Arrows at the edge of your view point the way to screens you are not facing. Ctrl+Alt+A.");
+        _arrowsFollow.Click += (_, _) => ChangeView(s => s with { EdgeArrows = !s.EdgeArrows });
+        y += 40;
+        Place(_peek, _pageFollow, "Look down to see keyboard", 20, y, 230, 32, PillButton.Looks.Solid,
+            "Look down past your screens, at the keyboard or the desk, and the screens fade away until you look up again. " +
+            "Only useful with the glasses' own dimming set to clear (the dimming button on the glasses): XrShift cannot change it.");
+        _peek.Click += (_, _) => ChangeView(s => s with { PeekDown = !s.PeekDown });
 
         // Stationary options.
         y = 6;
         Head(_pageStationary, "Stationary mode", ref y);
         var about = new Label
         {
-            Text = "Place screens anywhere in the room on the floor plan: in front, on a side wall, behind you. Turn to one and hold " +
-                   "still a moment: the glasses glide their picture there and hold it steady, even when you lean or walk. " +
-                   "Arrows at the edge of your view point to the screens you are not facing.",
+            Text = "Your screens appear in front of you when you switch to Stationary. To move one: look at it and press " +
+                   "Ctrl+Alt+P, look where you want it, and press Ctrl+Alt+P again. Turn to a screen and hold still a moment: " +
+                   "the glasses glide their picture there and hold it steady.",
             ForeColor = Ui.Muted, BackColor = Ui.Inspector, Font = Ui.Text(9f),
         };
         about.SetBounds(20, y, InspectorWidth - 40, 96);
         _pageStationary.Controls.Add(about);
         y += 104;
         Place(_putHere, _pageStationary, "Put it where I look", 20, y, 166, 34, PillButton.Looks.Accent,
-            "Moves the selected screen (or the newest) to where you are looking now. Ctrl+Alt+P does the same.");
+            "Moves the selected screen (or the newest) to where you are looking now.");
         _putHere.Click += (_, _) => PutHereRequested?.Invoke();
-        Place(_fit, _pageStationary, "Gather in one view", 192, y, 168, 34, PillButton.Looks.Solid,
-            "Gathers every screen so all of them fit in one view, straight ahead.");
-        _fit.Click += (_, _) => FitRequested?.Invoke();
+        var front = new PillButton();
+        Place(front, _pageStationary, "All in front of me", 194, y, 160, 34, PillButton.Looks.Ghost,
+            $"Turns the whole room so its front is where you look now. {recentreKey}.");
+        front.Click += (_, _) => RecentreRequested?.Invoke();
         y += 50;
         _held = Slider(_pageStationary, "Held picture", ViewSettings.MinHeldFovDeg, ViewSettings.MaxHeldFovDeg, 1, DisplayOptics.OnePro.HorizontalFovDeg, 0, "°", false,
             "How wide the picture the glasses hold still is. If you make it bigger in the glasses' own menu, set the same here.", ref y,
             v => ChangeView(s => s with { HeldFovDeg = v }));
+        Place(_arrowsRoom, _pageStationary, "Arrows to other screens", 20, y + 6, 230, 34, PillButton.Looks.Solid,
+            "Arrows at the edge of your view point the way to screens you are not facing. Ctrl+Alt+A.");
+        _arrowsRoom.Click += (_, _) => ChangeView(s => s with { EdgeArrows = !s.EdgeArrows });
 
         BuildHands();
         BuildGames();
@@ -461,15 +505,20 @@ internal sealed class SettingsWindow : Form
         _vr.Click += (_, _) => VrModeChanged?.Invoke(!_vrOn);
         _ = top;
 
+
         // The glasses right now, and things you do often.
         var status = new Card { Title = "Your glasses now", BackColor = Ui.Inspector };
         status.SetBounds(36, top + h + 22, 560, 216);
-        _homeStatus.SetBounds(20, 56, 520, 140);
+        _homeStatus.SetBounds(20, 56, 520, 96);
         _homeStatus.Text = "Waiting for the glasses.\nPlug them in, set Windows to Extend (Win+P), and XrShift takes it from there.";
         _homeStatus.Font = Ui.Text(10.5f);
         _homeStatus.ForeColor = Ui.Muted;
         _homeStatus.BackColor = Ui.Inspector;
         status.Controls.Add(_homeStatus);
+        // XR Home: a home screen in the room, like the one on XR glasses' own devices.
+        Place(_xrHome, status, "Start XR Home", 20, 156, 220, 40, PillButton.Looks.Accent,
+            "A home screen in the room with your open windows as tiles: point and pinch one (or look at it and press Ctrl+Alt+Enter) and it comes in front of you. Your usual screens wait in their own profile. Ctrl+Alt+Enter from anywhere.");
+        _xrHome.Click += (_, _) => HomeRequested?.Invoke();
         _homePage.Controls.Add(status);
 
         var quick = new Card { Title = "Quick actions", BackColor = Ui.Inspector };
@@ -478,11 +527,11 @@ internal sealed class SettingsWindow : Form
         int qx = 20, qy = 58;
         foreach ((string text, string hint, Action act) in new (string, string, Action)[]
         {
-            ("Add a monitor", "Opens the Screens page and adds an extra monitor.", () => { ShowSection(1); _add.PerformClick(); }),
-            ("Pin a window", "Opens the Screens page to float a window as a screen.", () => { ShowSection(1); ShowWindowMenu(); }),
+            ("Add a monitor", "Opens the Screens page and adds an extra monitor.", () => { ShowSection(2); _add.PerformClick(); }),
+            ("Pin a window", "Opens the Screens page to float a window as a screen.", () => { ShowSection(2); ShowWindowMenu(); }),
             ("Recentre", "Makes the way you face now straight ahead.", () => RecentreRequested?.Invoke()),
             ("Hide all screens", "Hides every screen so you see the room. Click again to bring them back.", () => { _blank.On = !_blank.On; BlankChanged?.Invoke(_blank.On); }),
-            ("Glasses view", "Opens the Screens page with a live picture of what the glasses show.", () => { ShowSection(1); if (!_previewButton.On) _previewButton.PerformClick(); }),
+            ("Glasses view", "Opens the Screens page with a live picture of what the glasses show.", () => { ShowSection(2); if (!_previewButton.On) _previewButton.PerformClick(); }),
             ("Show the guide", "The short guide again.", () => { _welcome.Visible = true; _welcome.BringToFront(); }),
         })
         {
@@ -513,13 +562,141 @@ internal sealed class SettingsWindow : Form
         }
     }
 
+    void BuildXrHome()
+    {
+        PageTitle(_xrHomePage, "XR Home", "A home screen that floats in your room: open your apps and bring windows in, then steer with your hand or just by looking.");
+        int right = 36 + 420 + 18, rw = ContentWidth - right - 36;
+
+        // Getting ready: three steps, each ticked off as it is done.
+        var ready = new Card { Title = "Get ready", Subtitle = "Three steps. Each one ticks itself off.", BackColor = Ui.Inspector };
+        ready.SetBounds(36, 112, 420, 330);
+        int y = 66;
+        foreach (Label step in new[] { _xhStep1, _xhStep2, _xhStep3 })
+        {
+            step.SetBounds(20, y, 380, 62);
+            step.BackColor = Ui.Inspector;
+            step.Font = Ui.Text(9.5f);
+            ready.Controls.Add(step);
+            y += 66;
+        }
+        Place(_xhFront, ready, "Bring it in front of me", 20, y + 4, 185, 38, PillButton.Looks.Ghost,
+            "Makes the way you face now straight ahead, so the panel and your screens come up in front of you. Ctrl+Alt+0.");
+        _xhFront.Click += (_, _) => RecentreRequested?.Invoke();
+        Place(_xhStart, ready, "Start XR Home", 215, y + 4, 185, 38, PillButton.Looks.Accent,
+            "Opens the Home panel in front of you; again to go back to your screens. Ctrl+Alt+Enter.");
+        _xhStart.Click += (_, _) => HomeRequested?.Invoke();
+        _xrHomePage.Controls.Add(ready);
+
+        // How to use it.
+        var how = new Card
+        {
+            Title = "How to use it",
+            Subtitle = "·  Open Home: Ctrl+Alt+Enter, or show both open palms.\n" +
+                       "·  Pick an app or window: point at it and pinch, or look at it and press Ctrl+Alt+Enter, or rest your eyes on it with Look to click.\n" +
+                       "·  What you pick comes into the room in front of you; Home steps aside.\n" +
+                       "·  Screens here: pinch a chip to show or hide that screen.\n" +
+                       "·  Done: \"Back to ...\" on the panel, or the button here.",
+            BackColor = Ui.Inspector,
+        };
+        how.SetBounds(36, 460, 420, 270);
+        _xrHomePage.Controls.Add(how);
+
+        // The hand settings that matter for Home, the same ones as on the Hands page.
+        var hands = new Card { Title = "Hands and eyes", Subtitle = "The same settings as on the Hands page.", BackColor = Ui.Inspector };
+        hands.SetBounds(right, 112, rw, 200);
+        int pw = (rw - 40 - 2 * 10) / 3;
+        Place(_xhHands, hands, "Hands: off", 20, 62, pw, 36, PillButton.Looks.Solid, "Point with your hand and pinch to pick. Ctrl+Alt+K.");
+        _xhHands.Click += (_, _) =>
+        {
+            if (!HandInput.Installed) { OfferHandSetup(); return; }
+            ChangeView(s => s with { Hands = !s.Hands });
+        };
+        Place(_xhRay, hands, "Point with a ray", 20 + pw + 10, 62, pw, 36, PillButton.Looks.Ghost,
+            "On: a ray from your hand points and a pinch picks. Off: your hand moves the pointer like a touchpad.");
+        _xhRay.Click += (_, _) => ChangeView(s => s with { HandAim = !s.HandAim });
+        Place(_xhLook, hands, "Look to click", 20 + 2 * (pw + 10), 62, pw, 36, PillButton.Looks.Ghost,
+            "Pick by resting your eyes on a tile until the rings fill. Works in any mode, without hands. Ctrl+Alt+D.");
+        _xhLook.Click += (_, _) => ChangeView(s => s with { LookClick = !s.LookClick });
+        var lightLabel = new Label { Text = "Camera help", ForeColor = Ui.Faint, BackColor = Ui.Inspector, Font = Ui.Text(9f), TextAlign = ContentAlignment.MiddleLeft };
+        lightLabel.SetBounds(22, 112, pw, 34);
+        hands.Controls.Add(lightLabel);
+        int lw = (rw - 40 - pw - 10 - 2 * 8) / 3;
+        (PillButton Button, string Text, int Level, string Tip)[] lights =
+        [
+            (_xhLight0, "Off", 0, "The camera picture as it comes."),
+            (_xhLight1, "Auto", 1, "Brightens the picture to suit the room before looking for hands (the usual choice)."),
+            (_xhLight2, "Strong", 2, "Brighter still, and smoothed: for a dim room."),
+        ];
+        for (int i = 0; i < lights.Length; i++)
+        {
+            int level = lights[i].Level;
+            Place(lights[i].Button, hands, lights[i].Text, 20 + pw + 10 + i * (lw + 8), 112, lw, 34, PillButton.Looks.Ghost, lights[i].Tip);
+            lights[i].Button.Click += (_, _) => ChangeView(s => s with { HandLight = level });
+        }
+        Place(_xhFlip, hands, "Picture upside down", 20, 154, pw, 32, PillButton.Looks.Ghost,
+            "Turn on if the camera picture below is upside down: then the ray goes the right way.");
+        _xhFlip.Click += (_, _) => ChangeView(s => s with { CameraFlipped = !s.CameraFlipped });
+        _xrHomePage.Controls.Add(hands);
+
+        // What the camera sees, and where to hold your hand.
+        var seen = new Card
+        {
+            Title = "What the camera sees",
+            Subtitle = "Hold your hand up in front of your chest or chin, about a forearm away, palm towards the glasses. It is drawn here once found.",
+            BackColor = Ui.Inspector,
+        };
+        seen.SetBounds(right, 330, rw, 400);
+        _xhCamera.SetBounds(20, 86, rw - 40 - 200, 290);
+        var record = new PillButton();
+        Place(record, seen, "Record 10 s for tuning", rw - 20 - 190, 86, 190, 36, PillButton.Looks.Ghost,
+            "Saves the next 10 seconds of the camera's pictures on this PC, so the hand tracking can be tuned on real pictures. Move your hand around in front of you while it records.");
+        var recordNote = new Label { ForeColor = Ui.Faint, BackColor = Ui.Inspector, Font = Ui.Text(8.5f),
+            Text = "Saves 10 s of what the camera sees, on this PC only, to tune the hand tracking. Hold your hand up and move it around while it records." };
+        recordNote.SetBounds(rw - 20 - 190, 130, 190, 150);
+        seen.Controls.Add(recordNote);
+        var recordTimer = new System.Windows.Forms.Timer { Interval = 11000 };
+        recordTimer.Tick += (_, _) => { recordTimer.Stop(); record.Text = "Record 10 s for tuning"; record.Enabled = true; recordNote.Text = "Saved. Ready to be tuned."; };
+        record.Click += (_, _) =>
+        {
+            HandInput.RequestRecording();
+            record.Text = "Recording...";
+            record.Enabled = false;
+            recordNote.Text = "Recording now: hold your hand up and move it around, open and closed, near and far.";
+            recordTimer.Start();
+        };
+        _xhCamera.BackColor = Ui.Dock;
+        seen.Controls.Add(_xhCamera);
+        _xrHomePage.Controls.Add(seen);
+        ShowXrHomeSteps();
+    }
+
+    // The steps on the XR Home page, ticked off as they are done.
+    void ShowXrHomeSteps()
+    {
+        bool handsOn = _view is { Hands: true } && HandInput.Installed;
+        void Step(Label label, bool done, string text)
+        {
+            label.Text = (done ? "\u2714  " : "\u25CB  ") + text;
+            label.ForeColor = done ? Ui.Accent : Ui.Ink;
+        }
+        Step(_xhStep1, _glassesStationary, _glassesStationary
+            ? "The glasses are in Stationary: your hands and the camera work."
+            : "Switch the glasses to Stationary with their own button (the picture stays put in the room). Hands only work then; XrShift follows by itself.");
+        Step(_xhStep2, handsOn, handsOn
+            ? "Hand gestures are on."
+            : HandInput.Installed ? "Turn on Hands (on the right), or use Look to click if you would rather not use your hands." : "Set up hand gestures with the Hands button on the right (a one-time download), or use Look to click.");
+        Step(_xhStep3, _homeOn, _homeOn
+            ? "XR Home is on. Ctrl+Alt+Enter brings the panel back if you put it away."
+            : "Face where you want it, then Start XR Home.");
+    }
+
     void BuildHands()
     {
         PageTitle(_handsPage, "Hand gestures", "Steer with your hand while the glasses are in stationary mode: their camera only runs then. Nothing it sees leaves this PC or is saved.");
         var main = new Card { Title = "Gestures", Subtitle = "Turn this on once; it works whenever the glasses are in stationary mode.", BackColor = Ui.Inspector };
         main.SetBounds(36, 112, 420, 300);
         Place(_hands, main, "Hand gestures: off", 20, 110, 380, 44, PillButton.Looks.Solid,
-            "Your hand steers the pointer like a touchpad. Ctrl+Alt+K.");
+            "Point with your hand and pinch to click. Ctrl+Alt+K.");
         _hands.Click += (_, _) =>
         {
             if (!HandInput.Installed) { OfferHandSetup(); return; }
@@ -535,17 +712,38 @@ internal sealed class SettingsWindow : Form
             Text = "The first time, XrShift sets up Google's free hand tracker (about 390 MB, in a folder of its own). Good light helps: the camera sees in grey.",
             ForeColor = Ui.Faint, BackColor = Ui.Inspector, Font = Ui.Text(9f),
         };
-        note.SetBounds(22, 204, 380, 80);
+        Place(_aimMode, main, "Point with a ray", 20, 198, 185, 36, PillButton.Looks.Ghost,
+            "On: a ray from your hand points at things and a pinch clicks, as on XR headsets. Off: your hand moves the pointer like a touchpad.");
+        _aimMode.Click += (_, _) => ChangeView(s => s with { HandAim = !s.HandAim });
+        Place(_camFlip, main, "Picture upside down", 215, 198, 185, 36, PillButton.Looks.Ghost,
+            "Turn on if the camera picture below is upside down: then the ray goes the right way.");
+        _camFlip.Click += (_, _) => ChangeView(s => s with { CameraFlipped = !s.CameraFlipped });
+        note.SetBounds(22, 244, 380, 50);
         main.Controls.Add(note);
         _handsPage.Controls.Add(main);
+
+        // What the camera sees, with the hand drawn on it once found: shows at a glance whether it is too dark,
+        // or the hand is out of the picture.
+        var seen = new Card { Title = "What the camera sees", Subtitle = "Your hand is drawn on it once it is found.", BackColor = Ui.Inspector };
+        seen.SetBounds(36, 430, 420, 300);
+        _cameraView.SetBounds(20, 64, 280, 210);
+        _cameraView.BackColor = Ui.Dock;
+        seen.Controls.Add(_cameraView);
+        _cameraNote.SetBounds(310, 64, 100, 210);
+        _cameraNote.ForeColor = Ui.Faint;
+        _cameraNote.BackColor = Ui.Inspector;
+        _cameraNote.Font = Ui.Text(8.5f);
+        _cameraNote.Text = "Shows here while the glasses are in stationary mode and gestures are on.";
+        seen.Controls.Add(_cameraNote);
+        _handsPage.Controls.Add(seen);
 
         int x = 36 + 420 + 18, cw = (ContentWidth - x - 36 - 18) / 2;
         (string Title, string Text)[] gestures =
         [
-            ("Move", "Hold your hand up, palm out, and move it: the pointer moves like on a touchpad."),
-            ("Click", "Touch your thumb and index finger together, then let go."),
-            ("Drag", "Pinch, keep pinching while you move your hand, then let go."),
-            ("Quick menu", "Hold a flat hand still for a moment. Move it to choose, pinch to pick, make a fist to close."),
+            ("Point and click", "Raise your hand: a ray comes from it, with a ring where it lands. Pinch thumb and index finger and let go to click; the ring fills as your fingers close."),
+            ("Drag, right click, scroll", "Pinch and move to drag. Pinch and hold still for a right click. To scroll, point your index finger and move it up or down."),
+            ("Move and resize screens", "Pinch a screen's edge (the ring shows arrows) and move your hand. Pinch with both hands and pull apart to resize. Or look just below a screen for its controls."),
+            ("Signs", "Thumb up: quick menu. Open palm held still: recentre, or bring back the screen you just hid. Both palms: Home. Fist: hide all; another fist brings them back."),
         ];
         for (int i = 0; i < gestures.Length; i++)
         {
@@ -553,14 +751,54 @@ internal sealed class SettingsWindow : Form
             card.SetBounds(x + (i % 2) * (cw + 18), 112 + (i / 2) * 150, cw, 132);
             _handsPage.Controls.Add(card);
         }
-        var menu = new Card
+        // Without hands: look to click, the controls under each screen, locking them; and help for a dim room.
+        var noHands = new Card
         {
-            Title = "In the quick menu",
-            Subtitle = "Hide all  ·  Recentre  ·  Put here (the selected screen where you look)  ·  Next profile  ·  Close",
+            Title = "Without hands, and in low light",
+            Subtitle = "Look to click: rest your gaze on something until the rings fill (Ctrl+Alt+D). Look just below a screen for its controls.",
             BackColor = Ui.Inspector,
         };
-        menu.SetBounds(x, 112 + 300, cw * 2 + 18, 110);
-        _handsPage.Controls.Add(menu);
+        noHands.SetBounds(x, 112 + 300, cw * 2 + 18, 160);
+        int pw = (cw * 2 + 18 - 40 - 2 * 12) / 3;
+        Place(_lookClick, noHands, "Look to click", 20, 66, pw, 36, PillButton.Looks.Ghost,
+            "Click with your head alone: look at something, hold still while the cyan ring fills, then the orange one. Move your head during the orange ring to drag instead. Ctrl+Alt+D.");
+        _lookClick.Click += (_, _) => ChangeView(s => s with { LookClick = !s.LookClick });
+        Place(_barOn, noHands, "Controls under screens", 20 + pw + 12, 66, pw, 36, PillButton.Looks.Ghost,
+            "Look just below a screen and a bar appears: move, nearer, further, size, turn, shape, hide, play and volume.");
+        _barOn.Click += (_, _) => ChangeView(s => s with { ScreenControls = !s.ScreenControls });
+        Place(_lockOn, noHands, "Lock screens", 20 + 2 * (pw + 12), 66, pw, 36, PillButton.Looks.Ghost,
+            "Screens stay exactly where they are: hands and the controls cannot move or resize them.");
+        _lockOn.Click += (_, _) => ChangeView(s => s with { LockScreens = !s.LockScreens });
+        var lightLabel = new Label { Text = "Camera in a dim room", ForeColor = Ui.Faint, BackColor = Ui.Inspector, Font = Ui.Text(9f), TextAlign = ContentAlignment.MiddleLeft };
+        lightLabel.SetBounds(22, 112, pw, 34);
+        noHands.Controls.Add(lightLabel);
+        int lw = (cw * 2 + 18 - 40 - pw - 12 - 2 * 8) / 3;
+        (PillButton Button, string Text, int Level, string Tip)[] lights =
+        [
+            (_lightOff, "Off", 0, "The camera picture as it comes."),
+            (_lightOn, "Auto", 1, "Brightens the picture to suit the room before looking for hands (the usual choice)."),
+            (_lightStrong, "Strong", 2, "Always brightened and smoothed: for a dim room. Cannot see what the camera does not."),
+        ];
+        for (int i = 0; i < lights.Length; i++)
+        {
+            int level = lights[i].Level;
+            Place(lights[i].Button, noHands, lights[i].Text, 20 + pw + 12 + i * (lw + 8), 112, lw, 34, PillButton.Looks.Ghost, lights[i].Tip);
+            lights[i].Button.Click += (_, _) => ChangeView(s => s with { HandLight = level });
+        }
+        _handsPage.Controls.Add(noHands);
+
+        var lineUp = new Card
+        {
+            Title = "Line up the ray",
+            Subtitle = "If the ring lands beside what you point at, change this until it lands under your fingertip's direction.",
+            BackColor = Ui.Inspector,
+        };
+        lineUp.SetBounds(x, 112 + 300 + 178, cw * 2 + 18, 150);
+        int ly = 84;
+        _camFov = Slider(lineUp, "Camera view", ViewSettings.MinCameraFovDeg, ViewSettings.MaxCameraFovDeg, 1, 70, 0, "°", false,
+            "How wide the glasses' camera sees. Ring lands further out than you point: raise it. Not far enough: lower it.", ref ly,
+            v => ChangeView(s => s with { CameraFovDeg = v }), cw * 2 - 40);
+        _handsPage.Controls.Add(lineUp);
     }
 
     void BuildGames()
@@ -584,13 +822,17 @@ internal sealed class SettingsWindow : Form
         {
             Title = "VR",
             Subtitle = "Play SteamVR games seated: the glasses become a headset that follows your head as you look around (not as you lean or walk). " +
-                       "1 Glasses in Follow.  2 Start VR here.  3 Start the game from Steam.  Ctrl+Alt+V.",
+                       "1 Glasses in Follow.  2 Start VR here, before the game.  3 Start the game from Steam.  Ctrl+Alt+V.",
             BackColor = Ui.Inspector,
         };
         vr.SetBounds(36 + w + 18, 112, w, 230);
         var vrGo = new PillButton();
         Place(vrGo, vr, "Start VR", 20, 160, 240, 42, PillButton.Looks.Accent, "Ctrl+Alt+V");
         vrGo.Click += (_, _) => VrModeChanged?.Invoke(!_vrOn);
+        Place(_vrSteady, vr, "Steady 60 fps", 272, 160, Math.Min(220, w - 292), 42, PillButton.Looks.Ghost,
+            "On: the game draws 60 frames a second and each is shown twice, half the work for the graphics card, so it stays smooth. " +
+            "Off: 120 a second, for a card strong enough to keep up. Takes effect the next time VR starts.");
+        _vrSteady.Click += (_, _) => ChangeView(s => s with { VrSteady = !s.VrSteady });
         _gamesPage.Controls.Add(vr);
         _gameButtons = (plainGo, vrGo);
 
@@ -633,7 +875,7 @@ internal sealed class SettingsWindow : Form
         var glasses = new Card { Title = "In the glasses", BackColor = Ui.Inspector };
         glasses.SetBounds(36 + w + 18, 112, w, 250);
         Place(_arrows, glasses, "Arrows to other screens", 20, 60, 230, 36, PillButton.Looks.Solid,
-            "Arrows at the edge of your view point the way to screens you are not facing.");
+            "Arrows at the edge of your view point the way to screens you are not facing. Ctrl+Alt+A.");
         _arrows.Click += (_, _) => ChangeView(s => s with { EdgeArrows = !s.EdgeArrows });
         Place(_status, glasses, "Status line", 20, 104, 230, 36, PillButton.Looks.Solid, "Keeps the line of numbers showing in the glasses. Ctrl+Alt+H.");
         _status.Click += (_, _) => { _status.On = !_status.On; StatusPinnedChanged?.Invoke(_status.On); };
@@ -642,6 +884,20 @@ internal sealed class SettingsWindow : Form
         Place(_break, glasses, "Break reminder: off", 20, 192, 230, 36, PillButton.Looks.Solid,
             "A line in the glasses every so often reminding you to look into the distance for 20 seconds. Click to change how often.");
         _break.Click += (_, _) => ChangeView(s => s with { BreakMinutes = s.BreakMinutes switch { 0 => 20, 20 => 30, 30 => 45, 45 => 60, _ => 0 } });
+        Place(_hud, glasses, "Heads-up info", 270, 60, 230, 36, PillButton.Looks.Solid,
+            "A slim strip at the top of your view: the time, your battery, what is playing, and how busy the PC is. Ctrl+Alt+I.");
+        _hud.Click += (_, _) => ChangeView(s => s with { Hud = !s.Hud });
+        Place(_voice, glasses, "Voice commands", 270, 104, 230, 36, PillButton.Looks.Solid,
+            "Say \"Shift\" and a command: recenter, hide, show, move, bigger, smaller, game mode, info, home, settings. " +
+            "Windows' own speech recognition, on this PC only; it uses your default microphone.");
+        _voice.Click += (_, _) => ChangeView(s => s with { Voice = !s.Voice });
+        Place(_pad, glasses, "Game controller", 270, 148, 230, 36, PillButton.Looks.Solid,
+            "Press View and Menu together on an Xbox-style controller to open the quick menu in the glasses: the d-pad moves, A picks, B closes.");
+        _pad.Click += (_, _) => ChangeView(s => s with { Gamepad = !s.Gamepad });
+        Place(_wide3d, glasses, "3D when wide", 270, 192, 230, 36, PillButton.Looks.Solid,
+            "When the glasses switch to their 3D mode (one desktop 3840x1080), XrShift draws a picture per eye: screens stand at " +
+            "their real distance and 3D videos have depth. Turn off if your glasses' 3840x1080 is a flat ultrawide.");
+        _wide3d.Click += (_, _) => ChangeView(s => s with { Wide3D = !s.Wide3D });
         _settingsPage.Controls.Add(glasses);
 
         var app = new Card
@@ -651,19 +907,44 @@ internal sealed class SettingsWindow : Form
             BackColor = Ui.Inspector,
         };
         app.SetBounds(36, 380, ContentWidth - 72, 168);
-        Place(_autostart, app, "Start with Windows", 20, 108, 200, 40, PillButton.Looks.Solid,
+        Place(_autostart, app, "Start with Windows", 20, 108, 190, 40, PillButton.Looks.Solid,
             "Starts XrShift quietly when you sign in. It waits in the tray and brings your screens up when the glasses are plugged in.");
         _autostart.On = Autostart.Enabled;
         _autostart.Click += (_, _) => { if (Autostart.Set(!_autostart.On)) _autostart.On = !_autostart.On; };
-        Place(_github, app, "XrShift on GitHub", 232, 108, 200, 40, PillButton.Looks.Ghost, "Opens the project page: updates, the code and a place to report problems.");
+        Place(_github, app, "XrShift on GitHub", 220, 108, 190, 40, PillButton.Looks.Ghost, "Opens the project page: updates, the code and a place to report problems.");
         _github.Click += (_, _) =>
         {
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/skinger3/XrShift") { UseShellExecute = true }); }
             catch (Exception) { }
         };
-        Place(_quit, app, "Quit XrShift", 444, 108, 200, 40, PillButton.Looks.Ghost,
+        Place(_quit, app, "Quit XrShift", 1060, 24, 150, 36, PillButton.Looks.Ghost,
             "Closes XrShift. Extra monitors are removed, so windows on them come back to your real screen. Ctrl+Alt+Q.");
         _quit.Click += (_, _) => QuitRequested?.Invoke();
+        Place(_bestGuide, app, "Best settings guide", 420, 108, 190, 40, PillButton.Looks.Ghost,
+            "How far and how big to set screens, the glasses' own settings, and tips for working and gaming.");
+        _bestGuide.Click += (_, _) =>
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/skinger3/XrShift/blob/main/docs/GUIDE.md") { UseShellExecute = true }); }
+            catch (Exception) { }
+        };
+        Place(_tour, app, "Take the tour", 620, 108, 190, 40, PillButton.Looks.Ghost,
+            "A short guided tour in the glasses: bring screens in front of you, move one, and the two glasses modes.");
+        _tour.Click += (_, _) => TourRequested?.Invoke();
+        Place(_record, app, "Record a clip", 820, 108, 190, 40, PillButton.Looks.Solid,
+            $"Records what the glasses show, up to {ClipRecorder.MaxSeconds} seconds, as a video in your Videos folder. Ctrl+Alt+R starts and stops it from anywhere. " +
+            "Everything on your screens is in it: for a clip to share, show test pictures or things you don't mind people seeing.");
+        _record.Click += (_, _) => RecordRequested?.Invoke();
+        Place(_clips, app, "Open clips folder", 1020, 108, 190, 40, PillButton.Looks.Ghost, "Opens the XrShift folder in Videos, where clips are saved.");
+        _clips.Click += (_, _) =>
+        {
+            try
+            {
+                string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "XrShift");
+                Directory.CreateDirectory(folder);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
+            }
+            catch (Exception) { }
+        };
         _settingsPage.Controls.Add(app);
 
         var eyes = new Card
@@ -695,13 +976,13 @@ internal sealed class SettingsWindow : Form
 
     void ShowSection(int index)
     {
-        Control[] pages = [_homePage, _screensPage, _handsPage, _gamesPage, _settingsPage];
-        string[] titles = ["Home", "Screens", "Hands", "Games", "Settings"];
+        Control[] pages = [_homePage, _xrHomePage, _screensPage, _handsPage, _gamesPage, _settingsPage];
+        string[] titles = ["Home", "XR Home", "Screens", "Hands", "Games", "Settings"];
         index = Math.Clamp(index, 0, pages.Length - 1);
         for (int i = 0; i < pages.Length; i++) pages[i].Visible = i == index;
         _rail.SelectedIndex = index;
-        _pageTitle = index == 1 ? "Screens" : "XrShift";
-        _profileBar.Visible = index == 1; // profiles are sets of screens: shown where the screens are
+        _pageTitle = index == 2 ? "Screens" : "XrShift";
+        _profileBar.Visible = index == 2; // profiles are sets of screens: shown where the screens are
         Invalidate(new Rectangle(Rail, 0, ContentWidth, TopBar));
     }
 
@@ -768,6 +1049,7 @@ internal sealed class SettingsWindow : Form
         if (!_pageScreen.Visible) ShowInspector(stationary ? _pageStationary : _pageFollow);
         ShowModes();
         ShowViewToggles();
+        ShowXrHomeSteps();
     }
 
     // The four modes: which one is on, what the buttons say, the chip at the top.
@@ -808,12 +1090,13 @@ internal sealed class SettingsWindow : Form
         switch (name.ToLowerInvariant())
         {
             case "home": ShowSection(0); break;
-            case "stationary": ShowSection(1); ShowInspector(_pageStationary); break;
-            case "follow": ShowSection(1); ShowInspector(_pageFollow); break;
-            case "hands": ShowSection(2); break;
-            case "games": ShowSection(3); break;
-            case "tune" or "settings": ShowSection(4); break;
-            default: ShowSection(1); ShowInspector(_pageScreen); break;
+            case "xrhome" or "xr-home": ShowSection(1); break;
+            case "stationary": ShowSection(2); ShowInspector(_pageStationary); break;
+            case "follow": ShowSection(2); ShowInspector(_pageFollow); break;
+            case "hands": ShowSection(3); break;
+            case "games": ShowSection(4); break;
+            case "tune" or "settings": ShowSection(5); break;
+            default: ShowSection(2); ShowInspector(_pageScreen); break;
         }
     }
 
@@ -827,6 +1110,48 @@ internal sealed class SettingsWindow : Form
         Image? old = _preview.Image;
         _preview.Image = picture;
         old?.Dispose();
+    }
+
+    /// <summary>The hand helper's latest camera picture; decoded only while the Hands page is in view.</summary>
+    public void SetCameraPicture(byte[]? jpeg, int count, string advice)
+    {
+        if (_cameraNote.Text != advice) _cameraNote.Text = advice;
+        if (jpeg is null)
+        {
+            if (_cameraView.Image is { } gone) { _cameraView.Image = null; gone.Dispose(); }
+            if (_xhCamera.Image is { } gone2) { _xhCamera.Image = null; gone2.Dispose(); }
+            _cameraCount = -1;
+            return;
+        }
+        PictureBox? box = _handsPage.Visible ? _cameraView : _xrHomePage.Visible ? _xhCamera : null;
+        if (count == _cameraCount || !Visible || box is null || WindowState == FormWindowState.Minimized) return;
+        _cameraCount = count;
+        try
+        {
+            using var stream = new MemoryStream(jpeg);
+            using var decoded = Image.FromStream(stream);
+            var picture = new Bitmap(decoded);
+            Image? old = box.Image;
+            box.Image = picture;
+            old?.Dispose();
+        }
+        catch (Exception) { }
+    }
+
+    public void SetHomeOn(bool on)
+    {
+        _homeOn = on;
+        _xhStart.Text = on ? "Leave XR Home" : "Start XR Home";
+        _xhStart.Look = on ? PillButton.Looks.Solid : PillButton.Looks.Accent;
+        ShowXrHomeSteps();
+        _xrHome.On = on;
+        _xrHome.Text = on ? "Leave XR Home" : "Start XR Home";
+    }
+
+    public void SetRecording(bool on)
+    {
+        _record.On = on;
+        _record.Text = on ? "Stop recording" : "Record a clip";
     }
 
     public void SetHandStatus(string text)
@@ -846,7 +1171,7 @@ internal sealed class SettingsWindow : Form
         string mode = _vrOn ? "VR" : _gameOn ? "Plain screen" : _glassesStationary ? "Stationary" : "Follow";
         _homeStatus.Text = healthy
             ? $"Connected and tracking.\nMode: {mode}.\nGlasses: {text}.\n{_layout.Screens.Count(s => s.Visible)} screens shown{(_virtualNote.Text.Length > 0 ? ", " + _virtualNote.Text : "")}."
-            : $"{char.ToUpper(text[0]) + text[1..]}.\nPlug the glasses in, set Windows to Extend (Win+P), and XrShift takes it from there.";
+            : $"{char.ToUpper(text[0], System.Globalization.CultureInfo.CurrentCulture) + text[1..]}.\nPlug the glasses in, set Windows to Extend (Win+P), and XrShift takes it from there.";
     }
 
     /// <summary>Selects a screen, e.g. one the app has just added.</summary>
@@ -1143,7 +1468,7 @@ internal sealed class SettingsWindow : Form
 
     void Refill()
     {
-        if (_selected is null || _layout.Find(_selected) is null) _selected = _layout.Screens.FirstOrDefault()?.Id;
+        if (_selected is null || _layout.Find(_selected) is null) _selected = (_layout.Screens.Count > 0 ? _layout.Screens[0].Id : null);
         ShowScreens();
         LoadSelected();
     }
@@ -1218,6 +1543,9 @@ internal sealed class SettingsWindow : Form
         _shape.Text = virtualMonitor ? name : "Shape (extra monitors)";
         _rate.Text = virtualMonitor && spec!.RefreshHz >= 100 ? "120 Hz" : "60 Hz";
         _rate.On = virtualMonitor && spec!.RefreshHz >= 100;
+        _reading.Text = ReadingNames[Math.Clamp(spec?.Reading ?? 0, 0, 2)];
+        _reading.On = spec is { Reading: > 0 };
+        _sbs.On = spec?.SideBySide ?? false;
     }
 
     void UpdateButtons() => _remove.Enabled = _selected is not null && (CanRemove(_selected) || ShowsVirtual(_selected));
@@ -1228,6 +1556,7 @@ internal sealed class SettingsWindow : Form
         {
             _delay.Value = _view.DelayMs;
             _fov.Value = _view.FovDeg;
+            if (_camFov is not null) _camFov.Value = _view.CameraFovDeg;
             _level.Value = _view.LevelDeg;
             _roll.Value = _view.RollDeg;
             _zoom.Value = _view.Zoom * 100f;
@@ -1240,7 +1569,17 @@ internal sealed class SettingsWindow : Form
     void ShowViewToggles()
     {
         _ruler.On = _view.Ruler;
-        _arrows.On = _view.EdgeArrows;
+        _arrows.On = _arrowsRoom.On = _arrowsFollow.On = _view.EdgeArrows;
+        _peek.On = _view.PeekDown;
+        _aimMode.On = _view.HandAim;
+        _camFlip.On = _view.CameraFlipped;
+        _lookClick.On = _view.LookClick;
+        _barOn.On = _view.ScreenControls;
+        _lockOn.On = _view.LockScreens;
+        _lightOff.On = _view.HandLight == 0;
+        _lightOn.On = _view.HandLight == 1;
+        _lightStrong.On = _view.HandLight == 2;
+        _vrSteady.On = _view.VrSteady;
         _pointerOff.On = !_view.LookPointer;
         _pointerJump.On = _view.LookPointer && !_view.LookFollow;
         _pointerFollow.On = _view.LookPointer && _view.LookFollow;
@@ -1251,8 +1590,21 @@ internal sealed class SettingsWindow : Form
         bool handsOn = _view.Hands && HandInput.Installed;
         _hands.On = handsOn;
         _hands.Text = handsOn ? "Hand gestures: on" : "Hand gestures: off";
+        _xhHands.On = handsOn;
+        _xhHands.Text = handsOn ? "Hands: on" : "Hands: off";
+        _xhRay.On = _view.HandAim;
+        _xhFlip.On = _view.CameraFlipped;
+        _xhLook.On = _view.LookClick;
+        _xhLight0.On = _view.HandLight == 0;
+        _xhLight1.On = _view.HandLight == 1;
+        _xhLight2.On = _view.HandLight == 2;
+        ShowXrHomeSteps();
         _break.On = _view.BreakMinutes > 0;
         _break.Text = _view.BreakMinutes > 0 ? $"Break reminder: every {_view.BreakMinutes} min" : "Break reminder: off";
+        _hud.On = _view.Hud;
+        _voice.On = _view.Voice;
+        _pad.On = _view.Gamepad;
+        _wide3d.On = _view.Wide3D;
     }
 
     string SourceLabel(ScreenSpec spec)
@@ -1331,10 +1683,11 @@ internal sealed class SettingsWindow : Form
         base.OnHandleCreated(e);
         // Windows 11: a title bar in the app's own colour, instead of a white strip on a dark window.
         int dark = 1, caption = ColorRef(Ui.Back), border = ColorRef(Ui.Line), text = ColorRef(Ui.Ink);
-        DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
-        DwmSetWindowAttribute(Handle, 35, ref caption, sizeof(int));
-        DwmSetWindowAttribute(Handle, 34, ref border, sizeof(int));
-        DwmSetWindowAttribute(Handle, 36, ref text, sizeof(int));
+        // Older Windows ignores these; nothing to do if it says no.
+        _ = DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
+        _ = DwmSetWindowAttribute(Handle, 35, ref caption, sizeof(int));
+        _ = DwmSetWindowAttribute(Handle, 34, ref border, sizeof(int));
+        _ = DwmSetWindowAttribute(Handle, 36, ref text, sizeof(int));
     }
 
     static int ColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
