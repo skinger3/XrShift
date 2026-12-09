@@ -242,6 +242,10 @@ internal sealed class SliderRow : Control
     public float ResetTo { get; init; }
     public int Decimals { get; init; }
     public string Unit { get; init; } = "";
+    /// <summary>Writes the value its own way (e.g. feet and meters); null: the number and <see cref="Unit"/>.</summary>
+    public Func<float, string>? ValueText { get; init; }
+    /// <summary>Room for the value at the right, in pixels at 96 dpi.</summary>
+    public int ValueWidth { get; init; } = 62;
     public string Hint { get; init; } = "";
     /// <summary>Fill the track outward from zero instead of from the left end (for values that go both ways).</summary>
     public bool FromZero { get; init; }
@@ -276,7 +280,7 @@ internal sealed class SliderRow : Control
     }
 
     float Dpi => DeviceDpi / 96f;
-    RectangleF Track => new(100 * Dpi, Height / 2f - 1 * Dpi, Math.Max(Width - 170 * Dpi, 10), 2 * Dpi);
+    RectangleF Track => new(100 * Dpi, Height / 2f - 1 * Dpi, Math.Max(Width - (108 + ValueWidth) * Dpi, 10), 2 * Dpi);
 
     void SetByUser(float v)
     {
@@ -337,7 +341,7 @@ internal sealed class SliderRow : Control
 
         using (Font number = Ui.Mono(10.5f))
         using (var value = new SolidBrush(Enabled ? Ui.Ink : Ui.Faint))
-            g.DrawString((MathF.Abs(_value) < 0.5f * MathF.Pow(10, -Decimals) ? 0f : _value).ToString("F" + Decimals, System.Globalization.CultureInfo.CurrentCulture) + Unit, number, value, new RectangleF(track.Right + 8 * d, 0, Width - track.Right - 8 * d, Height),
+            g.DrawString(ValueText?.Invoke(_value) ?? (MathF.Abs(_value) < 0.5f * MathF.Pow(10, -Decimals) ? 0f : _value).ToString("F" + Decimals, System.Globalization.CultureInfo.CurrentCulture) + Unit, number, value, new RectangleF(track.Right + 8 * d, 0, Width - track.Right - 8 * d, Height),
                 new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap });
 
         using (var trackBrush = new SolidBrush(Ui.Line)) g.FillRectangle(trackBrush, track);

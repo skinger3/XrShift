@@ -24,6 +24,8 @@ internal sealed class SceneItem : IDisposable
     /// <summary>Drawn far to near, so nearer things cover farther ones.</summary>
     public float Distance { get; set; }
     public bool Visible { get; set; } = true;
+    /// <summary>A layer over everything (the heads-up display): no depth test, and it hides nothing drawn after it.</summary>
+    public bool Overlay { get; set; }
     /// <summary>Places the item in the room by a matrix of its own (the hand ray and its cursor, which move every frame).</summary>
     public Matrix4x4? Model { get; set; }
     /// <summary>Brightness, 1 = as is. Screens not looked at can be dimmed.</summary>
@@ -124,7 +126,7 @@ internal sealed class Renderer : IDisposable
     readonly ID3D11Buffer _constants;
     readonly ID3D11SamplerState _sampler;
     readonly ID3D11RasterizerState _rasterizer;
-    readonly ID3D11DepthStencilState _depthState;
+    readonly ID3D11DepthStencilState _depthState, _overlayDepth;
     readonly ID3D11BlendState _blend;
     readonly List<SceneItem> _items = [];
 
@@ -145,6 +147,11 @@ internal sealed class Renderer : IDisposable
     /// from two points 63 mm apart, so screens stand at their real distance and 3D videos have depth.
     /// </summary>
     public bool Stereo { get; set; }
+    /// <summary>
+    /// Stationary: the camera stays still on the picture the glasses hold, but things fixed to your view (the HUD,
+    /// menus, messages) should still be where you look. This is where you look on that picture; null in Follow.
+    /// </summary>
+    public Quaternion? LockedLook { get; set; }
     /// <summary>The frame is wide enough to hold a picture per eye (3840x1080).</summary>
     public bool CanStereo => Width >= Height * 3;
     const float HalfEyeDistance = 0.0315f;
@@ -232,6 +239,7 @@ internal sealed class Renderer : IDisposable
         raster.MultisampleEnable = true;
         _rasterizer = Device.CreateRasterizerState(raster);
         _depthState = Device.CreateDepthStencilState(DepthStencilDescription.Default);
+        _overlayDepth = Device.CreateDepthStencilState(DepthStencilDescription.None);
         _blend = Device.CreateBlendState(BlendDescription.AlphaBlend); // pictures carry premultiplied alpha
     }
 
@@ -443,12 +451,13 @@ internal sealed class Renderer : IDisposable
             _context.RSSetViewport(left, top, viewWidth, viewHeight);
             // The left eye sits half an eye distance to the left: the world moves right for it.
             Matrix4x4 shift = stereo ? Matrix4x4.CreateTranslation(eye == 0 ? HalfEyeDistance : -HalfEyeDistance, 0, 0) : Matrix4x4.Identity;
-            Matrix4x4 lockedProjection = shift * projection;
-            Matrix4x4 viewProjection = Camera.View(head) * lockedProjection;
+            Matrix4x4 viewProjection = Camera.View(head) * shift * projection;
+            Matrix4x4 lockedProjection = LockedLook is { } look ? Matrix4x4.CreateFromQuaternion(look) * viewProjection : shift * projection;
 
             foreach (SceneItem item in _items)
             {
                 if (!item.Visible) continue;
+                _context.OMSetDepthStencilState(item.Overlay ? _overlayDepth : _depthState);
                 Matrix4x4 through = item.HeadLocked ? lockedProjection : viewProjection;
                 // A 3D video shows its left half to the left eye and its right half to the right; without 3D, the left half.
                 float uScale = item.SideBySide ? 0.5f : 1f, uOffset = item.SideBySide && eye == 1 ? 0.5f : 0f;
@@ -553,6 +562,7 @@ internal sealed class Renderer : IDisposable
         foreach (SceneItem item in _items) item.Dispose();
         _blend.Dispose();
         _depthState.Dispose();
+        _overlayDepth.Dispose();
         _rasterizer.Dispose();
         _sampler.Dispose();
         _constants.Dispose();

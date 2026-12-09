@@ -9,18 +9,20 @@ public class HandAimTests
 
     // A hand seen by the camera: middle knuckle at (x, y), wrist below it, 'size' picture widths from one to the other,
     // thumb and index tips 'gap' hand sizes apart, middle fingertip 'middle' hand sizes from the thumb tip.
+    // Picture y runs over its height (378 of 504 widths), so the same length across is 504/378 times as much in y.
     static Vector3[] Hand(float x, float y, float size = 0.16f, float gap = 0.8f, float middle = 1.0f)
     {
+        float s = size, v = size * 504f / 378f;
         var p = new Vector3[21];
-        for (int i = 0; i < 21; i++) p[i] = new Vector3(x, y - 0.3f * size, 0);
-        p[0] = new(x, y + size, 0);                          // wrist
+        for (int i = 0; i < 21; i++) p[i] = new Vector3(x, y - 0.3f * v, 0);
+        p[0] = new(x, y + v, 0);                             // wrist
         p[9] = new(x, y, 0);                                 // middle knuckle
-        p[2] = new(x - 0.35f * size, y + 0.55f * size, 0);   // thumb knuckle
-        p[5] = new(x - 0.25f * size, y + 0.05f * size, 0);   // index knuckle
-        p[17] = new(x + 0.25f * size, y + 0.12f * size, 0);  // pinky knuckle
-        p[4] = new(x - 0.45f * size, y - 0.2f * size, 0);    // thumb tip
-        p[8] = new(p[4].X + gap * size, p[4].Y - 0.1f * size, 0); // index tip
-        p[12] = new(p[4].X + middle * size, p[4].Y - 0.4f * size, 0);
+        p[2] = new(x - 0.35f * s, y + 0.55f * v, 0);         // thumb knuckle
+        p[5] = new(x - 0.25f * s, y + 0.05f * v, 0);         // index knuckle
+        p[17] = new(x + 0.25f * s, y + 0.12f * v, 0);        // pinky knuckle
+        p[4] = new(x - 0.45f * s, y - 0.2f * v, 0);          // thumb tip
+        p[8] = new(p[4].X + gap * s, p[4].Y - 0.1f * v, 0);  // index tip
+        p[12] = new(p[4].X + middle * s, p[4].Y - 0.4f * v, 0);
         return p;
     }
 
@@ -74,6 +76,36 @@ public class HandAimTests
         Assert.True(Vector3.Distance(pinch.Direction, aimed) < Vector3.Distance(raw, aimed) / 2, "the click stays near the aim, not the tugged hand");
         HandRay open = aim.Step(Hand(x, 0.5f, gap: 0.8f), "Left", t + 0.3, Camera);
         Assert.True(open.PinchEnded && !open.Pinching);
+    }
+
+    [Fact]
+    public void ARaisedHandAtRestNeedsLittleMovementToSweepAScreen()
+    {
+        // Moving the hand a tenth of the picture across turns the ray further with gain than without.
+        static float Yaw(Vector3 d) => MathF.Atan2(d.X, -d.Z);
+        static float Turn(float gain)
+        {
+            float a = Yaw(new HandAim { Gain = gain }.Step(Hand(0.45f, 0.5f), "Left", 0, Camera).Direction);
+            float b = Yaw(new HandAim { Gain = gain }.Step(Hand(0.55f, 0.5f), "Left", 0, Camera).Direction);
+            return b - a;
+        }
+        Assert.True(Turn(1.6f) > Turn(1f) * 1.4f);
+    }
+
+    [Fact]
+    public void BetweenPicturesTheRayGlidesInsteadOfJumping()
+    {
+        var aim = new HandAim();
+        aim.Step(Hand(0.4f, 0.5f), "Left", 0, Camera);
+        Vector3 before = aim.Now(0.05).Direction;
+        HandRay next = aim.Step(Hand(0.6f, 0.5f), "Left", 1 / 15.0, Camera);
+        // Right after the new picture it is on its way, not there yet; a moment later it has arrived and stays.
+        // Shown at display rate, as the app does.
+        float NowAt(double until) { float x = 0; for (double t = 1 / 15.0; t <= until; t += 1 / 120.0) x = aim.Now(t).Direction.X; return x; }
+        float arrived = NowAt(1 / 15.0 + 0.4);
+        Assert.True(next.Direction.X > before.X && next.Direction.X < arrived - 0.01f);
+        Assert.InRange(NowAt(1 / 15.0 + 1.0), arrived - 0.005f, arrived + 0.005f);
+        Assert.False(aim.Now(0.4).PinchStarted);
     }
 
     [Fact]

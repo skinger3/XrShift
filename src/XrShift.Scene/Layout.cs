@@ -107,6 +107,21 @@ public sealed record ScreenSpec
     /// <summary>Where and how big the screen is for a picture of the given size.</summary>
     public Panel ToPanel(int pictureWidth, int pictureHeight, DisplayOptics optics)
     {
+        if (optics.Canvas)
+        {
+            // Flat on the held picture: a rectangle of Scale x the picture's pixels, wherever it is. Curve, turn
+            // and tilt are for screens floating in the room (Follow) and are kept for then, not used here.
+            System.Numerics.Vector2 at = CanvasLayout.PixelOf(YawDeg, PitchDeg, optics);
+            float metresPerPixel = Distance / optics.FocalPixels;
+            return new Panel
+            {
+                Distance = Distance,
+                ShiftX = at.X * metresPerPixel,
+                ShiftY = at.Y * metresPerPixel,
+                Width = Scale * Math.Max(pictureWidth, 1) * metresPerPixel,
+                Height = Scale * Math.Max(pictureHeight, 1) * metresPerPixel,
+            };
+        }
         float pixelsPerRadian = optics.Width / (2f * MathF.Tan(optics.HorizontalFovDeg * MathF.PI / 360f));
         float width = Scale * Distance * Math.Max(pictureWidth, 1) / pixelsPerRadian;
         return new Panel
@@ -206,7 +221,7 @@ public sealed record Layout
 
     /// <summary>For hand-edited or damaged files: every value pulled back inside what the app can draw.</summary>
     public Layout Sanitized() =>
-        this with { Screens = (Screens ?? []).Where(s => s is not null).Select(Clamp).ToList() };
+        this with { Screens = (Screens ?? []).Where(s => s is not null).DistinctBy(s => s.Id).Select(Clamp).ToList() }; // a copy saved twice (same id) is kept once
 
     public static ScreenSpec Clamp(ScreenSpec s) => s with
     {

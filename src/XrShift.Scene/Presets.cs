@@ -189,6 +189,29 @@ public static class Presets
         return own with { Screens = screens };
     }
 
+    /// <summary>
+    /// Makes sure a screen is in front of you: if no shown screen is near straight ahead, the whole room turns so
+    /// the main screen (or the first shown one) is ahead, at eye level, upright and facing you. Screens keep their
+    /// places relative to each other. Returns the same object when a screen is already in front.
+    /// </summary>
+    public static Layout FacingYou(Layout layout, string? mainId = null, float nearDeg = 25f)
+    {
+        List<ScreenSpec> shown = layout.Screens.Where(s => s.Visible && !s.FollowsMe).ToList();
+        if (shown.Count == 0) return layout;
+        if (shown.Any(s => MathF.Abs(MathF.IEEERemainder(s.YawDeg, 360f)) <= nearDeg && MathF.Abs(s.PitchDeg) <= nearDeg)) return layout;
+        ScreenSpec main = shown.FirstOrDefault(s => s.Id == mainId) ?? shown[0];
+        float turn = main.YawDeg;
+        var screens = layout.Screens.Select(s =>
+        {
+            if (s.FollowsMe) return s;
+            ScreenSpec turned = s with { YawDeg = MathF.IEEERemainder(s.YawDeg - turn, 360f) };
+            return s.Id == main.Id && ReferenceEquals(s, main)
+                ? turned with { YawDeg = 0, PitchDeg = Math.Clamp(s.PitchDeg, -10f, 5f), TiltDeg = 0, TurnDeg = 0, CurveDeg = MathF.Min(s.CurveDeg, 20f) }
+                : turned;
+        }).ToList();
+        return layout with { Screens = screens };
+    }
+
     /// <summary>The shown screens are squeezed together: on average under a third of their natural size.</summary>
     public static bool IsSqueezed(Layout layout)
     {

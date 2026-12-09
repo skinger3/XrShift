@@ -54,9 +54,14 @@ internal sealed class SettingsWindow : Form
 
     // Screens: the room and its dock.
     readonly SpatialView _space = new();
-    readonly FloorPlan _floor = new();
-    readonly PillButton _viewToggle = new();
-    bool _floorWanted = true;
+    // Stationary: the picture the glasses hold still, with the screens laid out on it (replaces the room view).
+    readonly CanvasView _canvasView = new();
+    int _canvasWidth = 1920, _canvasHeight = 1080;
+    readonly List<PillButton> _followPresets = [], _canvasPresets = [];
+    readonly List<(string Name, float Degrees, PillButton Pill)> _steadyPills = [];
+    // The rows of the Screen tab below the ones that only mean something in the room, moved up in stationary.
+    readonly List<Control> _rowsBelow = [];
+    bool _rowsShifted;
     readonly PillButton _add = new(), _pin = new(), _remove = new(), _previewButton = new();
     readonly PictureBox _preview = new();
     readonly Label _virtualNote = new(), _hint = new();
@@ -69,7 +74,7 @@ internal sealed class SettingsWindow : Form
     static readonly string[] ReadingNames = ["Reading: normal", "Reading: dark", "Reading: crisp"];
     readonly SliderRow _side, _height, _size, _depth, _turn, _curve, _tilt, _bright;
     readonly PillButton _pointerOff = new(), _pointerJump = new(), _pointerFollow = new(), _focus = new(), _toGaze = new();
-    readonly SliderRow _zoom, _held;
+    readonly SliderRow _zoom, _glassesSize, _glassesDistance;
     readonly PillButton _dim = new(), _blank = new(), _place = new(), _recentre = new(), _drift = new();
     readonly PillButton _putHere = new();
 
@@ -77,7 +82,7 @@ internal sealed class SettingsWindow : Form
     readonly PillButton _hands = new(), _aimMode = new(), _camFlip = new();
     readonly PillButton _vrSteady = new();
     readonly PillButton _lookClick = new(), _barOn = new(), _lockOn = new(), _lightOff = new(), _lightOn = new(), _lightStrong = new();
-    SliderRow? _camFov;
+    SliderRow? _camFov, _reach;
     readonly Label _handState = new();
     readonly PictureBox _cameraView = new() { SizeMode = PictureBoxSizeMode.Zoom };
     readonly Label _cameraNote = new();
@@ -90,7 +95,12 @@ internal sealed class SettingsWindow : Form
         _hud = new(), _voice = new(), _pad = new(), _wide3d = new(), _bestGuide = new(), _tour = new();
 
     readonly List<SourceChoice> _choices = [];
-    readonly string _defaultHint;
+    readonly string _defaultHint, _recentreKey;
+    // The HUD page: on/off, a switch per part, a preview, and the voice assistant; and the Commands page.
+    readonly AuroraPanel _hudPage = new(), _commandsPage = new();
+    readonly PillButton _hudOn = new(), _replies = new(), _voiceHud = new();
+    readonly List<(int Flag, PillButton Pill)> _hudPartPills = [];
+    readonly HudPreview _hudPreview = new();
 
     Layout _layout;
     ViewSettings _view;
@@ -141,7 +151,8 @@ internal sealed class SettingsWindow : Form
         _layout = layout;
         _view = view;
         _sources = sources;
-        _defaultHint = $"{recentreKey} recentre  ·  Ctrl+Alt+S this window  ·  Ctrl+Alt+P move a screen  ·  Ctrl+Alt+I heads-up\n" +
+        _recentreKey = recentreKey;
+        _defaultHint = $"{recentreKey} recentre  ·  Ctrl+Alt+P move a screen  ·  Ctrl+Alt+I HUD  ·  Ctrl+Alt+/ all commands (in the glasses too)\n" +
                        "Ctrl+Alt+L pointer  ·  Ctrl+Alt+PgUp / PgDn zoom  ·  Ctrl+Alt+B hide all\n" +
                        "Ctrl+Alt+G plain screen  ·  Ctrl+Alt+V VR  ·  Ctrl+Alt+Q or X quits";
 
@@ -163,6 +174,8 @@ internal sealed class SettingsWindow : Form
         _rail.Add("", "Screens");
         _rail.Add("", "Hands");
         _rail.Add("", "Games");
+        _rail.Add("", "HUD");
+        _rail.Add("", "Commands");
         _rail.Add("", "Settings");
         _rail.Selected += i => ShowSection(i);
         Controls.Add(_rail);
@@ -184,7 +197,7 @@ internal sealed class SettingsWindow : Form
         Place(_guide, this, "?", Rail + ContentWidth - 16 - 40, 15, 40, 34, PillButton.Looks.Ghost, "The short guide: the modes and how to add screens.");
         _guide.Click += (_, _) => { ShowSection(0); _welcome.Visible = true; _welcome.BringToFront(); };
 
-        foreach (Control page in new Control[] { _homePage, _xrHomePage, _screensPage, _handsPage, _gamesPage, _settingsPage })
+        foreach (Control page in new Control[] { _homePage, _xrHomePage, _screensPage, _handsPage, _gamesPage, _hudPage, _commandsPage, _settingsPage })
         {
             page.SetBounds(Rail, TopBar, ContentWidth, PageHeight);
             page.Visible = false;
@@ -215,25 +228,32 @@ internal sealed class SettingsWindow : Form
         _space.MouseLeave += (_, _) => _hint.Text = _defaultHint;
         _screensPage.Controls.Add(_space);
 
-        // Stationary mode: the room from above, the easy way to put screens on walls and at distances.
-        _floor.SetBounds(0, 0, ViewWidth, PageHeight - 64);
-        _floor.DockHeight = 0;
-        _floor.Font = Font;
-        _floor.Visible = false;
-        _floor.Picked += id => { if (_selected != id) { _selected = id; Refill(); } };
-        _floor.Placed += (id, yaw, distance, scale) =>
+        // Stationary mode: the picture the glasses hold still, drawn flat with the screens on it.
+        _canvasView.SetBounds(0, 0, ViewWidth, PageHeight - 64);
+        _canvasView.Font = Font;
+        _canvasView.Visible = false;
+        _canvasView.Picked += id => { if (_selected != id) { _selected = id; Refill(); } };
+        _canvasView.Placed += (id, yaw, pitch, scale) =>
         {
             if (_selected != id) { _selected = id; Refill(); }
-            Change(s => s with { YawDeg = yaw, Distance = distance, Scale = scale });
+            Change(s => s with { YawDeg = yaw, PitchDeg = pitch, Scale = scale, Visible = true });
             LoadSelected();
         };
-        _floor.HintWanted += h => _hint.Text = h;
-        _space.Controls.Add(_floor);
-        Place(_viewToggle, _space, "3D view", ViewWidth - 16 - 120, 14, 120, 32, PillButton.Looks.Solid,
-            "Switch between the room from above (easiest for putting screens on walls) and the 3D view.");
-        _viewToggle.Click += (_, _) => { _floorWanted = !_floorWanted; ShowFloorOrRoom(); };
-        _viewToggle.Visible = false;
-        _viewToggle.BringToFront();
+        _canvasView.ShowRequested += id =>
+        {
+            _selected = id;
+            if (_layout.Find(id) is { } spec)
+            {
+                (int w, int h) = PictureSize(spec);
+                CanvasLayout.Box whole = CanvasLayout.Whole(Optics);
+                float fit = MathF.Min(whole.W / w, whole.H / h) * 0.5f; // half the picture, in the middle, to be placed
+                Change(s => CanvasLayout.Within(s with { Visible = true, Scale = MathF.Min(s.Scale, fit), YawDeg = 0, PitchDeg = 0 }, w, h, Optics));
+            }
+            Refill();
+        };
+        _canvasView.HintWanted += h => _hint.Text = h;
+        _canvasView.MouseLeave += (_, _) => _hint.Text = _defaultHint;
+        _space.Controls.Add(_canvasView);
 
         int dockY = PageHeight - 50;
         Place(_add, _space, "+  Add monitor", 16, dockY, 138, 36, PillButton.Looks.Accent, "");
@@ -273,6 +293,24 @@ internal sealed class SettingsWindow : Form
         _virtualNote.Visible = false;
 
         int px = ViewWidth - 16 - 6 * 68 + 6;
+        // Stationary: ways to share the held picture, like the window layouts of a headset or a desktop.
+        int cx = 16 + 132 + 6 + 126 + 6 + 92 + 6 + 120 + 18;
+        foreach ((string text, CanvasPreset preset, int width, string hint) in new[]
+        {
+            ("One", CanvasPreset.One, 56, "One screen as big as the picture. The others are hidden (click them under the picture to bring one back)."),
+            ("Side by side", CanvasPreset.Two, 104, "Two screens, half the picture each. In the glasses' UltraWide mode each one is full size."),
+            ("Three", CanvasPreset.Three, 62, "Three screens side by side, the selected one in the middle."),
+            ("Main + 2", CanvasPreset.MainAndSide, 82, "The selected screen big on the left, two more stacked on the right."),
+            ("Grid", CanvasPreset.Grid, 56, "Four screens, two above two."),
+        })
+        {
+            var button = new PillButton();
+            Place(button, _space, text, cx, dockY, width, 36, PillButton.Looks.Ghost, hint + " Ctrl+Alt+T goes through these in the glasses.");
+            button.Click += (_, _) => ArrangeCanvas(preset);
+            button.Visible = false;
+            _canvasPresets.Add(button);
+            cx += width + 6;
+        }
         foreach ((string text, Arrangement how, string hint) in new[]
         {
             ("Row", Arrangement.Row, "All shown screens side by side at eye level."),
@@ -280,12 +318,13 @@ internal sealed class SettingsWindow : Form
             ("2 rows", Arrangement.TwoRows, "One row at eye level, the rest in a row above."),
             ("Focus", Arrangement.Focus, "The selected screen straight ahead at full size, the others smaller beside it."),
             ("Cinema", Arrangement.Cinema, "The selected screen big and gently curved straight ahead; the others are hidden (show them again on the Screen tab)."),
-            ("Room", Arrangement.Room, "The selected screen in front of you and one on each side, all full size: turn to each. The others are hidden. A calm start for stationary mode."),
+            ("Room", Arrangement.Room, "The selected screen in front of you and one on each side, all full size: turn to each. The others are hidden. A calm start."),
         })
         {
             var preset = new PillButton();
             Place(preset, _space, text, px, dockY, 62, 36, PillButton.Looks.Ghost, hint + " It rearranges this profile; to keep the old one, make a copy first with +.");
             preset.Click += (_, _) => Arrange(how);
+            _followPresets.Add(preset);
             px += 68;
         }
 
@@ -338,8 +377,9 @@ internal sealed class SettingsWindow : Form
         _size = Slider(_pageScreen, "Size", 10, 300, 1, 55, 0, " in", false,
             "Its size across the diagonal, like a TV. The Sizes button has the common ones.", ref y, v => ChangeSize(v));
         _depth = Slider(_pageScreen, "Distance", 2, 29.5f, 0.5f, 6.5f, 1, " ft", false,
-            "How far away it is. It keeps its real size, so further away looks smaller, as a real screen would.", ref y,
-            v => Change(s => s.AtDistanceKeepingSize(v / FeetPerMetre)));
+            "How far away it is, in feet and meters. It keeps its real size, so further away looks smaller, as a real screen would. " +
+            "This is XrShift's own screen, not the glasses' menu setting.", ref y,
+            v => Change(s => s.AtDistanceKeepingSize(v / FeetPerMetre)), text: v => string.Create(System.Globalization.CultureInfo.CurrentCulture, $"{v:F1} ft  {v / FeetPerMetre:F1} m"), valueWidth: 112);
         _turn = Slider(_pageScreen, "Turn", -75, 75, 1, 0, 0, "°", true,
             "Turns the screen to face left or right, like a TV flat on a side wall. 0 faces you. Flat screens only.", ref y, v => Change(s => s with { TurnDeg = v }));
         _curve = Slider(_pageScreen, "Curve", 0, 120, 1, 0, 0, "°", false,
@@ -419,37 +459,72 @@ internal sealed class SettingsWindow : Form
             "Look down past your screens, at the keyboard or the desk, and the screens fade away until you look up again. " +
             "Only useful with the glasses' own dimming set to clear (the dimming button on the glasses): XrShift cannot change it.");
         _peek.Click += (_, _) => ChangeView(s => s with { PeekDown = !s.PeekDown });
+        y += 46;
+        Head(_pageFollow, "Anti-shake", ref y);
+        int sx = 20;
+        foreach ((string name, float degrees) in ViewSettings.SteadyLevels)
+        {
+            var pill = new PillButton();
+            Place(pill, _pageFollow, name, sx, y, 80, 32, PillButton.Looks.Solid,
+                "Smooths away the tiny movements of your head so screens sit still in front of you; a real turn is followed at once. " +
+                "Like the glasses' own Stabilizer, which only works in their stationary mode. Medium suits most people.");
+            pill.Click += (_, _) => ChangeView(s => s with { SteadyDeg = degrees });
+            _steadyPills.Add((name, degrees, pill));
+            sx += 86;
+        }
 
         // Stationary options.
         y = 6;
         Head(_pageStationary, "Stationary mode", ref y);
         var about = new Label
         {
-            Text = "Your screens appear in front of you when you switch to Stationary. To move one: look at it and press " +
-                   "Ctrl+Alt+P, look where you want it, and press Ctrl+Alt+P again. Turn to a screen and hold still a moment: " +
-                   "the glasses glide their picture there and hold it steady.",
+            Text = "Your glasses hold one flat picture still in front of you, and your screens sit on it like windows on a " +
+                   "monitor: sharp, flat, and they never move by themselves. Arrange them on the left, or in the glasses: " +
+                   "Ctrl+Alt+T next layout, Ctrl+Alt+F one screen fills the picture, Ctrl+Alt+P move the screen you look at.",
             ForeColor = Ui.Muted, BackColor = Ui.Inspector, Font = Ui.Text(9f),
         };
         about.SetBounds(20, y, InspectorWidth - 40, 96);
         _pageStationary.Controls.Add(about);
-        y += 104;
+        y += 100;
         Place(_putHere, _pageStationary, "Put it where I look", 20, y, 166, 34, PillButton.Looks.Accent,
             "Moves the selected screen (or the newest) to where you are looking now.");
         _putHere.Click += (_, _) => PutHereRequested?.Invoke();
         var front = new PillButton();
-        Place(front, _pageStationary, "All in front of me", 194, y, 160, 34, PillButton.Looks.Ghost,
-            $"Turns the whole room so its front is where you look now. {recentreKey}.");
+        Place(front, _pageStationary, "Recentre", 194, y, 160, 34, PillButton.Looks.Ghost,
+            $"Brings the glasses' picture, with your screens on it, in front of you. {recentreKey}, or hold the glasses' button.");
         front.Click += (_, _) => RecentreRequested?.Invoke();
-        y += 50;
-        _held = Slider(_pageStationary, "Held picture", ViewSettings.MinHeldFovDeg, ViewSettings.MaxHeldFovDeg, 1, DisplayOptics.OnePro.HorizontalFovDeg, 0, "°", false,
-            "How wide the picture the glasses hold still is. If you make it bigger in the glasses' own menu, set the same here.", ref y,
-            v => ChangeView(s => s with { HeldFovDeg = v }));
-        Place(_arrowsRoom, _pageStationary, "Arrows to other screens", 20, y + 6, 230, 34, PillButton.Looks.Solid,
-            "Arrows at the edge of your view point the way to screens you are not facing. Ctrl+Alt+A.");
-        _arrowsRoom.Click += (_, _) => ChangeView(s => s with { EdgeArrows = !s.EdgeArrows });
+        y += 48;
+        Head(_pageStationary, "Your glasses' own menu", ref y);
+        var tips = new Label
+        {
+            Text = "Double-click the glasses' button, then Spatial Screen:\n" +
+                   "•  Stabilizer on: the picture stays rock-steady.\n" +
+                   "•  UltraWide 32:9: room for two full screens side by side. XrShift notices it and keeps its own layout for it.\n" +
+                   "•  Windows must Extend to the glasses, not Duplicate (Win+P).",
+            ForeColor = Ui.Muted, BackColor = Ui.Inspector, Font = Ui.Text(9f),
+        };
+        tips.SetBounds(20, y, InspectorWidth - 40, 108);
+        _pageStationary.Controls.Add(tips);
+        y += 112;
+        var match = new Label
+        {
+            Text = "For looking and pointing to line up, copy the menu's Screen Size and Distance:",
+            ForeColor = Ui.Ink, BackColor = Ui.Inspector, Font = Ui.Text(9f),
+        };
+        match.SetBounds(20, y, InspectorWidth - 40, 40);
+        _pageStationary.Controls.Add(match);
+        y += 40;
+        _glassesSize = Slider(_pageStationary, "Size", ViewSettings.MinGlassesInches, ViewSettings.MaxGlassesInches, 1, 171, 0, " in", false,
+            "The Screen Size in your glasses' own menu (Spatial Screen). One Pro starts at 171 in. Your screens keep their places on the picture when you change it.", ref y,
+            v => ChangeView(s => s with { GlassesInches = v }));
+        _glassesDistance = Slider(_pageStationary, "Distance", ViewSettings.MinGlassesMeters, ViewSettings.MaxGlassesMeters, 0.1f, 4, 1, " m", false,
+            "The Screen Distance in your glasses' own menu, in meters. One Pro starts at 4 m.", ref y,
+            v => ChangeView(s => s with { GlassesMeters = v }));
 
         BuildHands();
         BuildGames();
+        BuildHud();
+        BuildCommands();
         BuildSettings();
 
         AutoScaleDimensions = new SizeF(96f, 96f);
@@ -789,15 +864,18 @@ internal sealed class SettingsWindow : Form
 
         var lineUp = new Card
         {
-            Title = "Line up the ray",
-            Subtitle = "If the ring lands beside what you point at, change this until it lands under your fingertip's direction.",
+            Title = "Tune the pointer",
+            Subtitle = "Ring lands beside what you point at: change Camera view. Stretching to reach the edges: raise Hand reach.",
             BackColor = Ui.Inspector,
         };
         lineUp.SetBounds(x, 112 + 300 + 178, cw * 2 + 18, 150);
-        int ly = 84;
+        int ly = 70;
         _camFov = Slider(lineUp, "Camera view", ViewSettings.MinCameraFovDeg, ViewSettings.MaxCameraFovDeg, 1, 70, 0, "°", false,
             "How wide the glasses' camera sees. Ring lands further out than you point: raise it. Not far enough: lower it.", ref ly,
             v => ChangeView(s => s with { CameraFovDeg = v }), cw * 2 - 40);
+        _reach = Slider(lineUp, "Hand reach", ViewSettings.MinHandReach * 100, ViewSettings.MaxHandReach * 100, 10, 160, 0, "%", false,
+            "How far the pointer moves for a small hand movement. Reaching too far for the edges: raise it. Pointer too jumpy: lower it.", ref ly,
+            v => ChangeView(s => s with { HandReach = v / 100f }), cw * 2 - 40);
         _handsPage.Controls.Add(lineUp);
     }
 
@@ -884,11 +962,11 @@ internal sealed class SettingsWindow : Form
         Place(_break, glasses, "Break reminder: off", 20, 192, 230, 36, PillButton.Looks.Solid,
             "A line in the glasses every so often reminding you to look into the distance for 20 seconds. Click to change how often.");
         _break.Click += (_, _) => ChangeView(s => s with { BreakMinutes = s.BreakMinutes switch { 0 => 20, 20 => 30, 30 => 45, 45 => 60, _ => 0 } });
-        Place(_hud, glasses, "Heads-up info", 270, 60, 230, 36, PillButton.Looks.Solid,
-            "A slim strip at the top of your view: the time, your battery, what is playing, and how busy the PC is. Ctrl+Alt+I.");
+        Place(_hud, glasses, "Heads-up display", 270, 60, 230, 36, PillButton.Looks.Solid,
+            "Panels in the corners of your view: clock, system, what is playing, the voice assistant. Choose them on the HUD page. Ctrl+Alt+I.");
         _hud.Click += (_, _) => ChangeView(s => s with { Hud = !s.Hud });
         Place(_voice, glasses, "Voice commands", 270, 104, 230, 36, PillButton.Looks.Solid,
-            "Say \"Shift\" and a command: recenter, hide, show, move, bigger, smaller, game mode, info, home, settings. " +
+            "Say \"Shift\" and a command, like \"Shift, recenter\" or \"Shift, status report\". The Commands page lists them all. " +
             "Windows' own speech recognition, on this PC only; it uses your default microphone.");
         _voice.Click += (_, _) => ChangeView(s => s with { Voice = !s.Voice });
         Place(_pad, glasses, "Game controller", 270, 148, 230, 36, PillButton.Looks.Solid,
@@ -964,6 +1042,79 @@ internal sealed class SettingsWindow : Form
         _settingsPage.Controls.Add(eyes);
     }
 
+    void BuildHud()
+    {
+        PageTitle(_hudPage, "Heads-up display", "Information around the edges of your view, and an assistant that answers when you speak. Ctrl+Alt+I.");
+        var show = new Card { Title = "What it shows", Subtitle = "Click a part to switch it on or off. Hover for where it sits.", BackColor = Ui.Inspector };
+        show.SetBounds(36, 112, 400, 500);
+        Place(_hudOn, show, "Show the HUD in the glasses", 20, 84, 360, 44, PillButton.Looks.Solid, "Shows or hides the whole heads-up display. Ctrl+Alt+I, or say \"Shift, heads up\".");
+        _hudOn.Click += (_, _) => ChangeView(s => s with { Hud = !s.Hud });
+        int y = 146;
+        foreach ((int flag, string name, string hint) in HudParts.Named)
+        {
+            var pill = new PillButton();
+            Place(pill, show, name, 20, y, 360, 38, PillButton.Looks.Solid, hint);
+            int f = flag;
+            pill.Click += (_, _) => ChangeView(s => s with { HudParts = s.HudParts ^ f, Hud = true });
+            _hudPartPills.Add((flag, pill));
+            y += 46;
+        }
+        var note = new Label
+        {
+            Text = "A timer and the assistant's answers show even with the HUD off.",
+            ForeColor = Ui.Muted, BackColor = Ui.Inspector, Font = Ui.Text(9f),
+        };
+        note.SetBounds(20, y + 6, 360, 44);
+        show.Controls.Add(note);
+        _hudPage.Controls.Add(show);
+
+        int x = 36 + 400 + 18, w = ContentWidth - x - 36;
+        var look = new Card { Title = "Preview", Subtitle = "How it sits in your view. Black is see-through in the glasses.", BackColor = Ui.Inspector };
+        look.SetBounds(x, 112, w, 320);
+        _hudPreview.SetBounds(20, 76, w - 40, 226);
+        look.Controls.Add(_hudPreview);
+        _hudPage.Controls.Add(look);
+
+        var assistant = new Card
+        {
+            Title = "Voice assistant",
+            Subtitle = "Say \"Shift\", then a command: \"Shift, status report\", \"Shift, timer ten minutes\", \"Shift, pause\". " +
+                       "It answers in the HUD and out loud. Windows' own speech recognition, offline, with your default microphone.",
+            BackColor = Ui.Inspector,
+        };
+        assistant.SetBounds(x, 450, w, 162);
+        Place(_voiceHud, assistant, "Listen for \"Shift\"", 20, 104, 220, 40, PillButton.Looks.Solid, "Voice commands on or off.");
+        _voiceHud.Click += (_, _) => ChangeView(s => s with { Voice = !s.Voice });
+        Place(_replies, assistant, "Spoken replies", 252, 104, 200, 40, PillButton.Looks.Solid, "Answers out loud as well as in the HUD, through Windows' default speakers.");
+        _replies.Click += (_, _) => ChangeView(s => s with { VoiceReplies = !s.VoiceReplies });
+        var all = new PillButton();
+        Place(all, assistant, "All commands", 464, 104, 180, 40, PillButton.Looks.Ghost, "Everything you can say, press or do.");
+        all.Click += (_, _) => ShowSection(6);
+        _hudPage.Controls.Add(assistant);
+    }
+
+    void BuildCommands()
+    {
+        PageTitle(_commandsPage, "Commands", "Everything you can press, say or do. In the glasses: Ctrl+Alt+/, or say \"Shift, commands\".");
+        IReadOnlyList<Commands.Group> groups = Commands.All(_recentreKey);
+        int w = (ContentWidth - 72 - 36) / 3, h = PageHeight - 112 - 20;
+        AddList(groups[0], 36, 112, w, h, "Ctrl+Alt+");
+        AddList(groups[1], 36 + w + 18, 112, w, h, "Shift, ");
+        int second = 36 + 2 * (w + 18), handsHeight = h - 190;
+        AddList(groups[2], second, 112, w, handsHeight, "");
+        AddList(groups[3], second, 112 + handsHeight + 14, w, h - handsHeight - 14, "");
+
+        void AddList(Commands.Group group, int x, int y, int width, int height, string prefix)
+        {
+            var card = new Card { Title = group.Title, Subtitle = group.Hint, BackColor = Ui.Inspector };
+            card.SetBounds(x, y, width, height);
+            var list = new CommandList { Group = group, Prefix = prefix, BackColor = Ui.Inspector };
+            list.SetBounds(12, 84, width - 24, height - 94);
+            card.Controls.Add(list);
+            _commandsPage.Controls.Add(card);
+        }
+    }
+
     static void PageTitle(Control page, string title, string sub)
     {
         var t = new Label { Text = title, Font = Ui.Display(20f), ForeColor = Ui.Ink, BackColor = Color.Transparent, AutoSize = true };
@@ -976,8 +1127,7 @@ internal sealed class SettingsWindow : Form
 
     void ShowSection(int index)
     {
-        Control[] pages = [_homePage, _xrHomePage, _screensPage, _handsPage, _gamesPage, _settingsPage];
-        string[] titles = ["Home", "XR Home", "Screens", "Hands", "Games", "Settings"];
+        Control[] pages = [_homePage, _xrHomePage, _screensPage, _handsPage, _gamesPage, _hudPage, _commandsPage, _settingsPage];
         index = Math.Clamp(index, 0, pages.Length - 1);
         for (int i = 0; i < pages.Length; i++) pages[i].Visible = i == index;
         _rail.SelectedIndex = index;
@@ -995,7 +1145,25 @@ internal sealed class SettingsWindow : Form
         _tabRoom.On = page != _pageScreen;
     }
 
-    DisplayOptics Optics => DisplayOptics.OnePro with { HorizontalFovDeg = _glassesStationary ? _view.HeldFovDeg : _view.FovDeg };
+    DisplayOptics Optics => _glassesStationary
+        ? DisplayOptics.HeldCanvas(_canvasWidth, _canvasHeight, _view.HeldFovFor(_canvasWidth / (float)_canvasHeight))
+        : DisplayOptics.OnePro with { HorizontalFovDeg = _view.FovDeg };
+
+    /// <summary>The picture the glasses hold still, in pixels: 1920x1080, or 3840x1080 in their UltraWide mode.</summary>
+    public void SetCanvas(int width, int height)
+    {
+        if (width == _canvasWidth && height == _canvasHeight) return;
+        (_canvasWidth, _canvasHeight) = (width, height);
+        Refill();
+    }
+
+    /// <summary>A screen's size as the glasses' own menu counts it: the whole held picture is their Screen Size.</summary>
+    float CanvasInches(ScreenSpec spec)
+    {
+        (int w, int h) = PictureSize(spec);
+        CanvasLayout.Box box = CanvasLayout.BoxOf(spec, w, h, Optics);
+        return _view.GlassesInches * MathF.Sqrt(box.W * box.W + box.H * box.H) / MathF.Sqrt((float)_canvasWidth * _canvasWidth + (float)_canvasHeight * _canvasHeight);
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -1044,7 +1212,7 @@ internal sealed class SettingsWindow : Form
         _glassesStationary = stationary;
         Refill(); // the room view draws for the angle in use
         _space.HeldFrame = stationary;
-        ShowFloorOrRoom();
+        ShowArranger();
         _tabRoom.Text = stationary ? "Stationary options" : "Follow options";
         if (!_pageScreen.Visible) ShowInspector(stationary ? _pageStationary : _pageFollow);
         ShowModes();
@@ -1075,13 +1243,41 @@ internal sealed class SettingsWindow : Form
         _modeChip.Invalidate();
     }
 
-    // In stationary mode the floor plan is shown unless the wearer asked for the 3D room.
-    void ShowFloorOrRoom()
+    // Stationary: the held picture with its layouts, and only the Screen tab rows that mean something on it.
+    void ShowArranger()
     {
-        _viewToggle.Visible = _glassesStationary;
-        _floor.Visible = _glassesStationary && _floorWanted;
-        _viewToggle.Text = _floor.Visible ? "3D view" : "Floor plan";
-        _viewToggle.BringToFront();
+        _canvasView.Visible = _glassesStationary;
+        foreach (PillButton b in _canvasPresets) { b.Visible = _glassesStationary; b.BringToFront(); }
+        foreach (PillButton b in _followPresets) b.Visible = !_glassesStationary;
+        // Distance, turn, curve and tilt place a screen in the room; on the held picture they mean nothing, so those
+        // rows go and the rest move up. Measured from the hidden rows themselves, which never move, so it stays right
+        // whatever the display scaling.
+        Control[] roomOnly = [_depth, _turn, _curve, _tilt];
+        int gone = _tilt.Top + (_tilt.Top - _curve.Top) - _depth.Top;
+        if (_glassesStationary && !_rowsShifted)
+        {
+            int from = _depth.Top + gone;
+            _rowsBelow.Clear();
+            foreach (Control c in _pageScreen.Controls)
+                if (c.Top >= from - 2 && !roomOnly.Contains(c)) _rowsBelow.Add(c);
+            foreach (Control c in _rowsBelow) c.Top -= gone;
+            _rowsShifted = true;
+        }
+        else if (!_glassesStationary && _rowsShifted)
+        {
+            foreach (Control c in _rowsBelow) c.Top += gone;
+            _rowsShifted = false;
+        }
+        foreach (Control c in roomOnly) c.Visible = !_glassesStationary;
+    }
+
+    void ArrangeCanvas(CanvasPreset preset)
+    {
+        Layout arranged = CanvasLayout.Arrange(_layout, preset, PictureSize, Optics, _selected);
+        if (arranged == _layout) return;
+        _layout = arranged;
+        LayoutChanged?.Invoke(_layout);
+        Refill();
     }
 
     /// <summary>Brings a page to the front by name: home, screens, stationary, follow, hands, games or settings.</summary>
@@ -1095,7 +1291,9 @@ internal sealed class SettingsWindow : Form
             case "follow": ShowSection(2); ShowInspector(_pageFollow); break;
             case "hands": ShowSection(3); break;
             case "games": ShowSection(4); break;
-            case "tune" or "settings": ShowSection(5); break;
+            case "hud": ShowSection(5); break;
+            case "commands": ShowSection(6); break;
+            case "tune" or "settings": ShowSection(7); break;
             default: ShowSection(2); ShowInspector(_pageScreen); break;
         }
     }
@@ -1276,6 +1474,13 @@ internal sealed class SettingsWindow : Form
     {
         if (_selected is null || _layout.Find(_selected) is not { } spec) return;
         (int w, int h) = PictureSize(spec);
+        if (_glassesStationary)
+        {
+            // On the held picture: grow or shrink about its middle, and stay wholly on the picture.
+            float now = CanvasInches(spec);
+            if (now > 0) Change(s => CanvasLayout.Within(s with { Scale = s.Scale * inches / now }, w, h, Optics));
+            return;
+        }
         Change(s => s.WithDiagonalInches(inches, w, h, Optics));
     }
 
@@ -1484,7 +1689,7 @@ internal sealed class SettingsWindow : Form
             screens.Add(new SpatialScreen(spec, width, height, SourceLabel(spec), missing));
         }
         _space.Show(screens, _selected, Optics);
-        _floor.Show(screens, _selected, Optics);
+        if (_glassesStationary) _canvasView.Show(screens, _selected, Optics, _view.GlassesInches);
     }
 
     void LoadSelected()
@@ -1520,7 +1725,7 @@ internal sealed class SettingsWindow : Form
             (int w, int h) = PictureSize(spec);
             _side.Value = -spec.YawDeg;
             _height.Value = spec.PitchDeg;
-            _size.Value = spec.DiagonalInches(w, h, Optics);
+            _size.Value = _glassesStationary ? CanvasInches(spec) : spec.DiagonalInches(w, h, Optics);
             _depth.Value = spec.Distance * FeetPerMetre;
             _turn.Value = spec.TurnDeg;
             _curve.Value = spec.CurveDeg;
@@ -1557,10 +1762,12 @@ internal sealed class SettingsWindow : Form
             _delay.Value = _view.DelayMs;
             _fov.Value = _view.FovDeg;
             if (_camFov is not null) _camFov.Value = _view.CameraFovDeg;
+            if (_reach is not null) _reach.Value = _view.HandReach * 100f;
             _level.Value = _view.LevelDeg;
             _roll.Value = _view.RollDeg;
             _zoom.Value = _view.Zoom * 100f;
-            _held.Value = _view.HeldFovDeg;
+            _glassesSize.Value = _view.GlassesInches;
+            _glassesDistance.Value = _view.GlassesMeters;
             _easy.Value = _view.EasyReading * 100f;
         });
         ShowViewToggles();
@@ -1587,6 +1794,7 @@ internal sealed class SettingsWindow : Form
         _focus.Enabled = _view.LookPointer;
         _dim.On = _view.Dim;
         _drift.On = _view.Follow;
+        foreach ((_, float degrees, PillButton pill) in _steadyPills) pill.On = MathF.Abs(_view.SteadyDeg - degrees) < 0.01f;
         bool handsOn = _view.Hands && HandInput.Installed;
         _hands.On = handsOn;
         _hands.Text = handsOn ? "Hand gestures: on" : "Hand gestures: off";
@@ -1605,6 +1813,11 @@ internal sealed class SettingsWindow : Form
         _voice.On = _view.Voice;
         _pad.On = _view.Gamepad;
         _wide3d.On = _view.Wide3D;
+        _hudOn.On = _view.Hud;
+        _voiceHud.On = _view.Voice;
+        _replies.On = _view.VoiceReplies;
+        foreach ((int flag, PillButton pill) in _hudPartPills) pill.On = (_view.HudParts & flag) != 0;
+        _hudPreview.Show(_view.HudParts, _view.Voice);
     }
 
     string SourceLabel(ScreenSpec spec)
@@ -1640,12 +1853,12 @@ internal sealed class SettingsWindow : Form
     }
 
     SliderRow Slider(Control page, string caption, float min, float max, float step, float reset, int decimals, string unit, bool fromZero,
-        string hint, ref int y, Action<float> changed, int width = InspectorWidth - 40)
+        string hint, ref int y, Action<float> changed, int width = InspectorWidth - 40, Func<float, string>? text = null, int valueWidth = 62)
     {
         var row = new SliderRow
         {
             Caption = caption, Min = min, Max = max, Step = step, ResetTo = reset, Decimals = decimals, Unit = unit,
-            FromZero = fromZero, Hint = hint, Font = Font,
+            FromZero = fromZero, Hint = hint, Font = Font, ValueText = text, ValueWidth = valueWidth,
         };
         row.SetBounds(20, y, width, 34);
         row.Changed += changed;

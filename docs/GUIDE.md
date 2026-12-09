@@ -2,35 +2,53 @@
 
 A practical guide to setting up your glasses and your screens for work, games and films. The numbers are for XREAL One Pro glasses (about 50 degrees of view across). Other glasses in the One series are close enough that the same advice holds.
 
+## Two different "screen size" settings
+
+There are two places to set a screen's size and distance, and they do different things:
+
+- **XrShift's Screens page** sets the size and distance of each of *your* screens (the laptop screen, extra monitors, pinned windows). Size is in inches, distance in feet with meters beside it. All the sizes in this guide are these.
+- **Your glasses' own menu** (double-click the glasses' button, then **Spatial Screen**) sets the size and distance of the one big picture the glasses show. On the One Pro it starts at **171 inches at 4 m**, which fills the whole view. Distance goes from 1 to 10 m. In Stationary mode XrShift lays your screens out on that picture, so making it bigger or smaller there makes all of them bigger or smaller together. If you change it, copy the two numbers to XrShift's **Stationary options** (Size and Distance) so that looking and pointing line up with what you see.
+
 ## The one idea that explains everything: angle, not inches
 
 Your glasses always show the same picture: 1920 x 1080 pixels spread across about 50 degrees in front of you. A screen in XrShift looks sharp or soft depending on **how much of that view it fills**, not on its size in inches.
 
-- A **65-inch screen at 6.5 feet** and a **100-inch screen at 10 feet** fill the same angle (about 40 degrees). In the glasses they look identical.
-- A screen that fills the whole width of your view (about an **85-inch screen at 6.5 feet**) is drawn pixel for pixel: the sharpest it can be. You'd have to turn your head to read its corners, though.
+- A **65-inch screen at 6.5 feet (2 m)** and a **100-inch screen at 10 feet (3 m)** fill the same angle (about 40 degrees). In the glasses they look identical.
+- A screen that fills the whole width of your view (about an **85-inch screen at 6.5 feet**, or the glasses' own 171 inches at 4 m) is drawn pixel for pixel: the sharpest it can be. You'd have to turn your head to read its corners, though.
 - A screen that fills about **three quarters of your view (35 to 45 degrees)** is the sweet spot for reading. Text stays crisp, and you can see all four corners by moving only your eyes.
 
 Distance only becomes real in the glasses' **3D mode**, where XrShift draws a picture per eye. There, a screen 6.5 feet away really feels 6.5 feet away.
 
 ## Quick picks
 
-| What you're doing | Screen | Where | Mode |
-|---|---|---|---|
-| Work tickets, documents, email | **65 in at 6.5 ft** (about 40°) | Straight ahead, 5° below eye level | Stationary |
-| Two or three work screens | Main **65 in at 6.5 ft**, sides **55 in at 6.5 ft** | Sides at 40 to 45° left and right, turned to face you | Stationary |
-| Watching something while you work | **40 to 50 in at 6.5 ft** | 45° to one side, Brightness 70% | Stationary |
-| Films | **120 in at 10 ft** (about 47°), or the **Cinema** preset | Straight ahead, a gentle curve (10 to 20°) | Follow or Stationary |
-| Games on a floating screen | **100 to 120 in at 10 ft** | Straight ahead | Follow |
-| Fast games (shooters, racing) | **Plain screen** (Ctrl+Alt+G) | The glasses act as a normal monitor | Either |
-| Reading without your glasses on | **75 to 85 in at 6.5 ft** | Straight ahead | Stationary |
+**Stationary** (the steadiest, best for work). The glasses hold one flat picture still in front of you and XrShift lays your screens out on it, like windows on a monitor. Pick a layout under the picture on the Screens page, or press **Ctrl+Alt+T** in the glasses:
 
-Sizes are on the **Screens** page (the Sizes button has the common TV sizes). The presets along the bottom (Row, Curve, 2 rows, Focus, Cinema, Room) lay out everything in one click.
+| What you're doing | Layout | Glasses' picture |
+|---|---|---|
+| Work tickets, documents, email | **One** (the screen fills the picture: the sharpest it can be) | Normal 16:9 |
+| Two work screens | **Side by side**: each one full size | **UltraWide 32:9** |
+| Two screens without UltraWide | **Side by side** (each half the picture: fine for chat or a video, small for reading) | Normal 16:9 |
+| Three screens | **Three**, or **Main + 2** (one big, two small on the right) | UltraWide 32:9 |
+| Focus on one for a while | **Ctrl+Alt+F**: it fills the picture; again brings the others back | Either |
+
+Drag a screen to move it (it snaps to the middle, the edges and beside the others), drag a corner or scroll to resize, double-click to fill the picture.
+
+**Follow** (screens all around you, best for games, films and moving around). These are XrShift's own sizes: pick a screen on the Screens page and use **Size**, **Distance** and **Down / up** (the Sizes button has the common TV sizes). 6.5 ft is 2 m, 10 ft is 3 m.
+
+| What you're doing | Screen | Where |
+|---|---|---|
+| Work, reading | **65 in at 6.5 ft** (about 40°) | Straight ahead, 5° below eye level |
+| Films | **120 in at 10 ft**, or the **Cinema** preset | Straight ahead, a gentle curve (10 to 20°) |
+| Games on a floating screen | **100 to 120 in at 10 ft** | Straight ahead |
+| Fast games (shooters, racing) | **Plain screen** (Ctrl+Alt+G) | The glasses act as a normal monitor |
+
+The presets along the bottom (Row, Curve, 2 rows, Focus, Cinema, Room) lay out everything in one click. If screens wobble with tiny head movements, set **Anti-shake** (Screens > Follow options) to Medium or Strong.
 
 ## Setting up for work
 
 1. **Use Stationary mode.** Press the mode button on your glasses. The glasses hold the picture still in the room with their camera, so text doesn't wobble when you breathe, talk or lean. It's the calmest way to read for hours.
 2. **Put your main screen slightly low.** About 5 degrees below eye level is where your eyes rest naturally, like a well-placed desk monitor. Looking up all day tires your neck.
-3. **Bring screens to you, not the other way round.** Your screens appear in front of you when you switch to Stationary. To move one: look at it, press **Ctrl+Alt+P**, look where you want it, and press **Ctrl+Alt+P** again. **Ctrl+Alt+0** brings the whole room back in front of you.
+3. **Bring screens to you, not the other way round.** Your main screen appears in front of you, upright, when you switch to Stationary. To move one: look at it, press **Ctrl+Alt+P**, look where you want it, and press **Ctrl+Alt+P** again. **Ctrl+Alt+0** brings the whole room back in front of you.
 4. **Turn on Reading mode for text-heavy screens.** On the Screens page, pick a screen and click **Reading**:
    - **Dark** turns white pages dark and keeps the colours. It's the biggest help for eye strain with tickets, email and documents, because a big white page is a lot of light this close to your eyes.
    - **Crisp** sharpens small text and adds contrast.
@@ -38,7 +56,7 @@ Sizes are on the **Screens** page (the Sizes button has the common TV sizes). Th
 6. **Prefer pinned windows to extra monitors.** Each extra Windows desktop slows the whole system's picture a little. We measured the delay from head movement to picture at 8 ms with none, about 20 ms with one and about 33 ms with three. A pinned window costs almost nothing.
 7. **Turn on the comfort helpers** in Settings > In the glasses:
    - **Break reminder** every 30 minutes, for the 20-20-20 rule: every 20 minutes or so, look at something 20 feet away for 20 seconds.
-   - **Heads-up info** (Ctrl+Alt+I), so the clock and your battery are always a glance away.
+   - **Heads-up display** (Ctrl+Alt+I), so the clock and your battery are always a glance away. Choose its parts on the **HUD** page.
    - On the Follow options page, **Dim others** makes the screen you're reading stand out.
 
 ## Setting up for games
@@ -65,13 +83,24 @@ Sizes are on the **Screens** page (the Sizes button has the common TV sizes). Th
 
 ## Settings on the glasses themselves
 
-| Glasses setting | What to choose |
+Double-click the button on the glasses to open their menu; **+** and **-** move, a single click picks. Here is every setting in the XREAL One series menu and what to choose with XrShift. XrShift never changes these itself: it only reads which mode the glasses are in and, when you ask, recentres their picture.
+
+| Glasses setting | With XrShift |
 |---|---|
-| Mode button | **Stationary** for work (steadiest), **Follow** for games, films and moving around |
-| Dimming | **Clear** when you need your keyboard and desk; **darkest** for films and games |
-| Brightness | High enough that white isn't grey; lower it at night. Dark reading mode lets you keep it lower |
-| Screen size in the glasses' menu | Leave it at the default. If you make it bigger, set **Held picture** on XrShift's Stationary page to the same angle |
-| Windows display mode (Win+P) | **Extend**. XrShift sets the glasses to 1920 x 1080 at 120 Hz by itself |
+| **Mode button** (single click: Follow or Anchor) | **Anchor** is XrShift's Stationary: steadiest, best for work. **Follow** for games, films and moving around. XrShift notices the change by itself and keeps separate screens for each |
+| Spatial Screen > **Stabilizer** | **On in Anchor** (Stationary): the picture becomes rock-steady and XrShift's screens sit on it. **Off in Follow**: XrShift steadies Follow itself (Anti-shake), and the two together make screens lag and drift back |
+| Spatial Screen > **UltraWide** (16:18, 21:9, 32:9) | **32:9** in Stationary gives room for two full screens side by side. XrShift notices it, draws the whole 3840 x 1080 picture, and keeps a layout of its own for it. 21:9 and 16:18 work too. Windows must be on **Extend**, or UltraWide shows nothing new |
+| Spatial Screen > **Screen Size** and **Screen Distance** | Any size you like (One Pro starts at 171 in at 4 m): in Stationary all your screens grow or shrink with it. Copy the two numbers to XrShift's Stationary options so looking and pointing line up |
+| Spatial Screen > **Screen Leveling** | Use it if the held picture looks tilted in Anchor mode |
+| Spatial Screen > **Spatial Anchor** (with the Eye camera) | Fine either way; with it, the picture also stays put when you lean or walk |
+| Spatial Screen > **3D Mode** | For 3D films and games. XrShift draws a picture per eye (Settings > 3D when wide) |
+| Spatial Screen > **Side View** | Shrinks the picture to a corner. XrShift keeps drawing; switch back when done |
+| Spatial Screen > **Auto Transparency** | Personal taste: it changes the dimming with the light around you |
+| Spatial Screen > **IPD Adjustment** | Set it once so the picture is sharp edge to edge |
+| Display > **Color Temperature**, **Text Enhancement**, **Increase Brightness** | Text Enhancement on helps small text. XrShift's own Reading mode (per screen) adds dark pages and sharper text on top |
+| Dimming (the glasses' dimming button) | **Clear** when you need your keyboard and desk; **darkest** for films and games |
+| Other > **Laboratory** > UltraWide memory | Turn it on to start in UltraWide every time; XrShift picks up the right layout |
+| Windows display mode (**Win+P**) | **Extend**, never Duplicate. If Windows switches to Duplicate by itself (it can, when the glasses change mode), XrShift pauses and offers to switch back |
 
 ## Comfort and fit
 
@@ -84,17 +113,26 @@ Sizes are on the **Screens** page (the Sizes button has the common TV sizes). Th
 
 ## Controls at a glance
 
-**Keys** (from any program): Ctrl+Alt+0 recentre, Ctrl+Alt+P move a screen, Ctrl+Alt+I heads-up info, Ctrl+Alt+B hide all, Ctrl+Alt+G plain screen, Ctrl+Alt+S settings, Ctrl+Alt+Q quit. The full list is in the [README](../README.md#keys).
+**Every command in one place:** press **Ctrl+Alt+/** to see them in the glasses, or open the **Commands** page in the app.
 
-**Voice** (Settings > Voice commands, offline): say **"Shift"** and then:
+**Keys** (from any program): Ctrl+Alt+0 recentre, Ctrl+Alt+P move a screen, Ctrl+Alt+T next layout, Ctrl+Alt+F focus one screen, Ctrl+Alt+I heads-up display, Ctrl+Alt+/ all commands, Ctrl+Alt+B hide all, Ctrl+Alt+G plain screen, Ctrl+Alt+S settings, Ctrl+Alt+Q quit.
+
+**Voice** (HUD page > Listen for "Shift", offline): say **"Shift"**, then the command. It answers in the HUD and out loud.
 
 | Say | Does |
 |---|---|
 | recenter / center / front | Brings the screens in front of you |
 | hide / show | Hides or shows all screens |
 | move / here | Moves the screen you're looking at (like Ctrl+Alt+P) |
+| side by side / one screen / three screens | Lays the screens out |
+| next layout / focus | The next layout; one screen fills the view (again to undo) |
 | bigger / smaller | Everything bigger or smaller |
-| info / heads up | Heads-up info on or off |
+| heads up | Heads-up display on or off |
+| commands / close | Shows or hides the list of commands |
+| status report | The time, battery and how the PC is doing, spoken |
+| what time is it / battery / system status | Just that one |
+| what's playing / pause / play / next track | Media in any app |
+| timer five minutes / cancel timer | A countdown in the HUD (1 to 90 minutes) |
 | game mode | Plain screen on or off |
 | home / settings / next profile / record | XR Home, the settings window, the next profile, record a clip |
 

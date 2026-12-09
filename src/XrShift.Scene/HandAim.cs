@@ -69,6 +69,19 @@ public sealed class HandAim
     public float MinCutoffHz { get; init; } = 1.2f;
     /// <summary>How quickly the smoothing lets go as the hand moves, per radian a second.</summary>
     public float SpeedGain { get; init; } = 0.8f;
+    /// <summary>
+    /// How much the ray turns for a turn of the arm: 1 points exactly along shoulder-to-hand; more lets a small
+    /// movement of the hand sweep a whole screen (a 65-inch screen 2 m away took a 35 cm sweep at 1).
+    /// </summary>
+    public float Gain { get; set; } = 1.6f;
+    /// <summary>Where a relaxed raised hand points, degrees below straight ahead: the ray turns about this.</summary>
+    public float RestPitchDeg { get; init; } = 15f;
+    /// <summary>...and how far inwards, degrees: a hand pointing ahead sits in front of the chest, inside its shoulder.</summary>
+    public float RestInwardDeg { get; init; } = 12f;
+    /// <summary>How quickly the shown ray catches up between camera pictures, seconds (the camera gives only 15 a second).</summary>
+    public float GlideSeconds { get; init; } = 0.035f;
+    /// <summary>How far ahead the shown ray is carried on the hand's own speed, at most, seconds.</summary>
+    public float LeadSeconds { get; init; } = 0.07f;
 
     Vector3? _smoothed;
     double _lastTime;
@@ -77,6 +90,11 @@ public sealed class HandAim
     double _frozenUntil = -1;
     Vector3 _frozen;
     bool _middle;
+    // Between camera pictures: the latest ray, its speed, and the ray shown, which glides after it at display rate.
+    Vector3 _target, _velocity, _shown;
+    double _targetTime, _shownTime;
+    bool _hasTarget;
+    HandRay _last;
     public bool Pinching { get; private set; }
 
     /// <summary>Where the shoulder of a hand is from the eyes, head axes (metres).</summary>
@@ -93,7 +111,11 @@ public sealed class HandAim
             return new HandRay(false, Vector3.Zero, -Vector3.UnitZ, false, false, was, 0, false, true);
         }
 
-        static Vector2 Flat(Vector3 p) => new(p.X, p.Y);
+        // x runs over the picture's width, y over its height (504 x 378): put both in widths, so distances mean the
+        // same whichever way the hand is turned. z is the tracker's depth, in the same units as x.
+        float aspect = 1f / camera.Aspect;
+        Vector2 Flat(Vector3 p) => new(p.X, p.Y * aspect);
+        Vector3 Solid(Vector3 p) => new(p.X, p.Y * aspect, p.Z);
         float size = Vector2.Distance(Flat(points[0]), Flat(points[9]));
         if (size < 0.015f) return new HandRay(false, Vector3.Zero, -Vector3.UnitZ, Pinching, false, false, 0, false, true);
 
@@ -108,9 +130,9 @@ public sealed class HandAim
         // How far away the hand is, from how big it looks.
         float distance = Math.Clamp(HandLength / MathF.Tan(MathF.Max(camera.Angle(size), 1e-3f)), 0.15f, 0.9f);
         // Aim from between the knuckles of the thumb and index finger: they barely move when the fingers pinch.
-        Vector2 aimPoint = (Flat(points[2]) + Flat(points[5])) / 2f;
+        Vector2 aimPoint = new((points[2].X + points[5].X) / 2f, (points[2].Y + points[5].Y) / 2f);
         Vector3 hand = camera.Direction(aimPoint) * distance;
-        Vector3 raw = Vector3.Normalize(hand - Shoulder(right));
+        Vector3 raw = Amplify(Vector3.Normalize(hand - Shoulder(right)), right);
 
         // Steady: one euro filter on the direction.
         double dt = _smoothed is null ? 0 : Math.Clamp(time - _lastTime, 1e-3, 0.5);
@@ -130,7 +152,8 @@ public sealed class HandAim
         while (_history.Count > 0 && time - _history.Peek().Time > 0.5) _history.Dequeue();
 
         // Pinch, with two thresholds so a hand on the edge does not chatter.
-        float pinch = Vector2.Distance(Flat(points[4]), Flat(points[8])) / size;
+        // In 3D: seen from the back of the hand, thumb and index tips overlap in the picture while still apart.
+        float pinch = Vector3.Distance(Solid(points[4]), Solid(points[8])) / size;
         float closeness = Math.Clamp((ReleaseAt * 1.6f - pinch) / (ReleaseAt * 1.6f - PinchAt), 0f, 1f);
         bool started = false, ended = false;
         if (!Pinching && pinch < PinchAt)
@@ -154,12 +177,56 @@ public sealed class HandAim
         }
 
         // Thumb to the middle fingertip: a second kind of pinch (scrolling).
-        float middle = Vector2.Distance(Flat(points[4]), Flat(points[12])) / size;
+        float middle = Vector3.Distance(Solid(points[4]), Solid(points[12])) / size;
         if (!_middle && middle < PinchAt && pinch > ReleaseAt) _middle = true;
         else if (_middle && middle > ReleaseAt) _middle = false;
 
-        Vector3 direction = time < _frozenUntil ? _frozen : Vector3.Normalize(smooth + _pinchOffset);
-        return new HandRay(true, hand, direction, Pinching, started, ended, Pinching ? 1f : closeness, _middle, right);
+        bool frozen = time < _frozenUntil;
+        Vector3 direction = frozen ? _frozen : Vector3.Normalize(smooth + _pinchOffset);
+        // The speed it is turning at, for carrying the shown ray on between pictures; none while held for a pinch.
+        double gap = time - _targetTime;
+        _velocity = frozen || !_hasTarget || gap <= 1e-3 || gap > 0.25 ? Vector3.Zero : (direction - _target) / (float)gap;
+        // A pinch clicks where the pointer was before the fingers moved: the shown ray goes straight there, so the
+        // glide catching up cannot be taken for a drag.
+        if (!_hasTarget || started) { _shown = direction; _shownTime = time; }
+        _hasTarget = true;
+        _target = direction;
+        _targetTime = time;
+        _last = new HandRay(true, hand, direction, Pinching, started, ended, Pinching ? 1f : closeness, _middle, right);
+        return _last with { Direction = Glide(time) };
+    }
+
+    /// <summary>
+    /// The ray to show now, between camera pictures: the latest one carried on a little at the hand's speed, eased
+    /// into so it moves at display rate instead of jumping 15 times a second. No pinch starts or ends here.
+    /// </summary>
+    public HandRay Now(double time)
+    {
+        if (!_last.Tracking) return _last;
+        return _last with { Direction = Glide(time), PinchStarted = false, PinchEnded = false };
+    }
+
+    Vector3 Glide(double time)
+    {
+        float ahead = (float)Math.Clamp(time - _targetTime, 0, LeadSeconds);
+        Vector3 goal = Vector3.Normalize(_target + _velocity * ahead);
+        float dt = (float)Math.Clamp(time - _shownTime, 0, 0.1);
+        _shownTime = time;
+        float k = 1f - MathF.Exp(-dt / MathF.Max(GlideSeconds, 1e-3f));
+        _shown = Vector3.Normalize(Vector3.Lerp(_shown, goal, k));
+        return _shown;
+    }
+
+    /// <summary>Turns a shoulder-to-hand direction further from where a relaxed hand points, by <see cref="Gain"/>.</summary>
+    Vector3 Amplify(Vector3 d, bool right)
+    {
+        if (MathF.Abs(Gain - 1f) < 1e-3f) return d;
+        const float DegToRad = MathF.PI / 180f;
+        float yaw = MathF.Atan2(d.X, -d.Z), pitch = MathF.Asin(Math.Clamp(d.Y, -1f, 1f));
+        float rest = -RestPitchDeg * DegToRad, inward = (right ? -RestInwardDeg : RestInwardDeg) * DegToRad, limit = 80f * DegToRad;
+        yaw = Math.Clamp(inward + (yaw - inward) * Gain, -limit, limit);
+        pitch = Math.Clamp(rest + (pitch - rest) * Gain, -limit, limit);
+        return new Vector3(MathF.Cos(pitch) * MathF.Sin(yaw), MathF.Sin(pitch), -MathF.Cos(pitch) * MathF.Cos(yaw));
     }
 
     public void Reset()
@@ -170,6 +237,10 @@ public sealed class HandAim
         _frozenUntil = -1;
         _middle = false;
         Pinching = false;
+        _targetTime = _shownTime = 0;
+        _hasTarget = false;
+        _velocity = Vector3.Zero;
+        _last = default;
     }
 }
 

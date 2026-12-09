@@ -24,6 +24,12 @@ public sealed record Panel
     public float CurveDeg { get; init; }
     /// <summary>Turn about the screen's own upright middle line: + faces it more to the right. Flat screens only.</summary>
     public float TurnDeg { get; init; }
+    /// <summary>
+    /// For a screen lying flat on the picture the glasses hold still (stationary): how far its middle is from the
+    /// middle of that picture, metres right and up, on the flat plane at <see cref="Distance"/>. Yaw and pitch stay 0.
+    /// </summary>
+    public float ShiftX { get; init; }
+    public float ShiftY { get; init; }
 
     /// <summary>A band all the way around the wearer, e.g. a horizon ruler.</summary>
     public static Panel Ring(float radius, float height) => new()
@@ -38,7 +44,7 @@ public sealed record Panel
     public Quaternion Rotation =>
         Quaternion.CreateFromYawPitchRoll(YawDeg * DegToRad, PitchDeg * DegToRad, -RollDeg * DegToRad);
 
-    public Vector3 Centre => Vector3.Transform(new Vector3(0, 0, -Distance), Rotation);
+    public Vector3 Centre => WorldPoint(0, 0);
 
     /// <summary>How wide the screen looks from the head, edge to edge.</summary>
     public float AngularWidthDeg
@@ -71,7 +77,7 @@ public sealed record Panel
         float y = t * Height;
         if (curve < 1e-3f)
         {
-            if (MathF.Abs(TurnDeg) < 1e-3f) return new Vector3(s * Width, y, -Distance);
+            if (MathF.Abs(TurnDeg) < 1e-3f) return new Vector3(ShiftX + s * Width, ShiftY + y, -Distance);
             // Turned about the upright line through the middle: the right edge swings away for + turns.
             float turn = TurnDeg * DegToRad;
             return new Vector3(s * Width * MathF.Cos(turn), y, -Distance - s * Width * MathF.Sin(turn));
@@ -106,7 +112,7 @@ public sealed record Panel
             if (facing > -1e-4f) return false;
             float reach = Vector3.Dot(new Vector3(0, 0, -Distance), normal) / facing;
             if (reach <= 0) return false;
-            Vector3 onPlane = d * reach - new Vector3(0, 0, -Distance);
+            Vector3 onPlane = d * reach - new Vector3(ShiftX, ShiftY, -Distance);
             s = Vector3.Dot(onPlane, across) / Width;
             t = onPlane.Y / Height;
             return true;

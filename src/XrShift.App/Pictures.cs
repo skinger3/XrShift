@@ -499,64 +499,219 @@ internal static class Pictures
         return picture;
     }
 
-    public const int HudWidth = 1600, HudHeight = 76;
+    public const int HudWidth = 1920, HudHeight = 1080;
 
-    /// <summary>The heads-up strip: time and date on the left, what is playing in the middle, load and battery on the right.</summary>
+    /// <summary>
+    /// The heads-up display: a see-through layer over the whole view with a panel in each corner, drawn only where a
+    /// part is switched on (see <see cref="HudParts"/>). Clock top left, system gauges top right, the glasses' state
+    /// at the top, what is playing bottom left, the voice assistant bottom right, a timer under the clock.
+    /// Black is see-through in the glasses; the dark backing only calms what is behind the text.
+    /// </summary>
     public static Bitmap Hud(Hud.Reading r)
     {
         Bitmap picture = NewPicture(HudWidth, HudHeight, out Graphics g);
         using (g)
         {
             g.Clear(Color.Transparent);
-            using var path = new GraphicsPath();
-            var box = new RectangleF(1, 1, HudWidth - 2, HudHeight - 2);
-            float rr = box.Height / 2f;
-            path.AddArc(box.Left, box.Top, rr * 2, rr * 2, 90, 180);
-            path.AddArc(box.Right - rr * 2, box.Top, rr * 2, rr * 2, 270, 180);
-            path.CloseFigure();
-            using (var back = new SolidBrush(Color.FromArgb(205, 6, 9, 18))) g.FillPath(back, path);
-            using (var rim = new Pen(Color.FromArgb(90, Accent), 2)) g.DrawPath(rim, path);
-
+            int parts = r.Parts;
             using var ink = new SolidBrush(Ink);
-            using var muted = new SolidBrush(Color.FromArgb(200, 176, 186, 210));
+            using var muted = new SolidBrush(Color.FromArgb(210, 170, 184, 210));
             using var accent = new SolidBrush(Accent);
-            using var mono = new Font("Consolas", 38, FontStyle.Bold, GraphicsUnit.Pixel);
-            using var monoSmall = new Font("Consolas", 26, FontStyle.Regular, GraphicsUnit.Pixel);
-            using Font small = Face(24);
-            var middle = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
+            var left = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
+            var centre = new StringFormat(left) { Alignment = StringAlignment.Center };
+            var right = new StringFormat(left) { Alignment = StringAlignment.Far };
+            const float M = 56; // margin from the edges of the view
 
-            float x = 40;
-            g.DrawString(r.Time, mono, ink, new RectangleF(x, 0, 220, HudHeight), middle);
-            x += g.MeasureString(r.Time, mono).Width + 14;
-            g.DrawString(r.Date, small, accent, new RectangleF(x, 2, 200, HudHeight), middle);
-
-            // Right side, laid out from the right edge.
-            string load = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"CPU {r.Cpu,3:F0}%   GPU {r.Gpu,3:F0}%");
-            int b = r.BatteryPercent ?? -1;
-            string battery = b >= 0 ? $"{(r.Charging ? "+" : "")}{b}%" : "";
-            float right = HudWidth - 44;
-            if (battery.Length > 0)
+            // Clock, with the seconds running round a ring.
+            if ((parts & HudParts.Clock) != 0)
             {
-                float bw = g.MeasureString(battery, monoSmall).Width;
-                right -= bw;
-                Color level = b < 20 && !r.Charging ? Color.FromArgb(255, 255, 150, 90) : Ink;
-                using (var lb = new SolidBrush(level)) g.DrawString(battery, monoSmall, lb, new RectangleF(right, 2, bw + 4, HudHeight), middle);
-                // A small battery shape before the number.
-                right -= 52;
-                var cell = new RectangleF(right, HudHeight / 2f - 11, 36, 22);
-                using (var pen = new Pen(level, 2.5f)) using (var tip = new SolidBrush(level)) { g.DrawRectangle(pen, cell.X, cell.Y, cell.Width, cell.Height); g.FillRectangle(tip, cell.Right + 1, cell.Y + 6, 4, 10); }
-                using (var fill = new SolidBrush(Color.FromArgb(220, level))) g.FillRectangle(fill, cell.X + 4, cell.Y + 4, (cell.Width - 8) * Math.Clamp(b / 100f, 0.05f, 1f), cell.Height - 8);
-                right -= 34;
+                var box = new RectangleF(M, M, 470, 150);
+                HudPanel(g, box);
+                var ring = new RectangleF(box.X + 26, box.Y + 25, 100, 100);
+                Gauge(g, ring, r.Seconds / 60f, Accent, 5);
+                using var tick = new SolidBrush(Accent);
+                g.FillEllipse(tick, ring.X + ring.Width / 2 - 6, ring.Y + ring.Height / 2 - 6, 12, 12);
+                using var big = new Font("Consolas", 66, FontStyle.Bold, GraphicsUnit.Pixel);
+                using Font date = Face(28);
+                g.DrawString(r.Time, big, ink, new RectangleF(box.X + 146, box.Y + 14, 320, 80), left);
+                g.DrawString(r.Date.ToUpperInvariant(), date, accent, new RectangleF(box.X + 150, box.Y + 92, 310, 40), left);
             }
-            float lw = g.MeasureString(load, monoSmall).Width;
-            right -= lw;
-            g.DrawString(load, monoSmall, muted, new RectangleF(right, 2, lw + 4, HudHeight), middle);
 
-            if (r.Playing.Length > 0)
+            // Timer, under the clock while one runs.
+            if ((parts & HudParts.Timer) != 0 && r.TimerLeft is { } leftTime)
             {
-                float from = 560, to = right - 40;
-                g.DrawString("♪", small, accent, new RectangleF(from, 2, 30, HudHeight), middle);
-                g.DrawString(r.Playing, small, ink, new RectangleF(from + 32, 2, Math.Max(to - from - 32, 10), HudHeight), middle);
+                var box = new RectangleF(M, M + 166, 470, 92);
+                bool done = leftTime <= TimeSpan.Zero;
+                HudPanel(g, box, done ? Warm : Accent);
+                var ring = new RectangleF(box.X + 30, box.Y + 18, 56, 56);
+                Gauge(g, ring, r.TimerTotal > 0 ? (float)(leftTime.TotalSeconds / r.TimerTotal) : 0f, done ? Warm : Accent, 5);
+                using var label = Face(22, FontStyle.Bold);
+                using var mono = new Font("Consolas", 44, FontStyle.Bold, GraphicsUnit.Pixel);
+                g.DrawString("TIMER", label, accent, new RectangleF(box.X + 108, box.Y, 110, box.Height), left);
+                string text = done ? "DONE" : leftTime.TotalHours >= 1 ? leftTime.ToString(@"h\:mm\:ss", System.Globalization.CultureInfo.InvariantCulture) : leftTime.ToString(@"mm\:ss", System.Globalization.CultureInfo.InvariantCulture);
+                using var tb = new SolidBrush(done ? Warm : Ink);
+                g.DrawString(text, mono, tb, new RectangleF(box.X + 210, box.Y, 240, box.Height), left);
+            }
+
+            // System: processor, graphics and battery as rings.
+            if ((parts & HudParts.System) != 0)
+            {
+                bool battery = r.BatteryPercent is not null;
+                int count = battery ? 3 : 2;
+                float w = 40 + count * 140;
+                var box = new RectangleF(HudWidth - M - w, M, w, 186);
+                HudPanel(g, box);
+                using var value = new Font("Consolas", 32, FontStyle.Bold, GraphicsUnit.Pixel);
+                using Font label = Face(20, FontStyle.Bold);
+                void Ring(int i, string name, double percent, bool warn, string? text = null)
+                {
+                    var ring = new RectangleF(box.X + 32 + i * 140, box.Y + 22, 116, 116);
+                    Color c = warn ? Warm : Accent;
+                    Gauge(g, ring, (float)Math.Clamp(percent / 100.0, 0, 1), c, 7);
+                    using var vb = new SolidBrush(warn ? Warm : Ink);
+                    g.DrawString(text ?? $"{percent:F0}", value, vb, ring, centre);
+                    g.DrawString(name, label, muted, new RectangleF(ring.X - 10, ring.Bottom + 2, ring.Width + 20, 34), centre);
+                }
+                Ring(0, "CPU", r.Cpu, r.Cpu > 85);
+                Ring(1, "GPU", r.Gpu, r.Gpu > 85);
+                if (r.BatteryPercent is { } b) Ring(2, r.Charging ? "CHARGING" : "BATTERY", b, b < 20 && !r.Charging);
+            }
+
+            // The glasses: mode, profile, frame rate and delay, small at the top.
+            if ((parts & HudParts.Glasses) != 0 && r.Mode.Length > 0)
+            {
+                string line = r.Fps > 0
+                    ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{r.Mode.ToUpperInvariant()}  ·  {r.Profile.ToUpperInvariant()}  ·  {r.Fps:F0} FPS  ·  {r.LatencyMs:F0} MS")
+                    : $"{r.Mode.ToUpperInvariant()}  ·  {r.Profile.ToUpperInvariant()}";
+                using var mono = new Font("Consolas", 24, FontStyle.Bold, GraphicsUnit.Pixel);
+                float w = g.MeasureString(line, mono).Width + 60;
+                var box = new RectangleF((HudWidth - w) / 2, M, w, 52);
+                HudPanel(g, box, Accent, 26);
+                g.DrawString(line, mono, accent, box, centre);
+            }
+
+            // What is playing.
+            if ((parts & HudParts.Media) != 0 && r.Playing.Length > 0)
+            {
+                var box = new RectangleF(M, HudHeight - M - 120, 640, 120);
+                HudPanel(g, box);
+                using Font label = Face(20, FontStyle.Bold);
+                using Font title = Face(34, FontStyle.Bold);
+                // A few level bars, like a meter.
+                using (var bar = new SolidBrush(Accent))
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float h = 14 + ((i * 7 + (int)r.Seconds * 3) % 20);
+                        g.FillRectangle(bar, box.X + 30 + i * 11, box.Y + 46 - h / 2 + 10, 6, h);
+                    }
+                g.DrawString("NOW PLAYING", label, accent, new RectangleF(box.X + 90, box.Y + 14, 400, 34), left);
+                g.DrawString(r.Playing, title, ink, new RectangleF(box.X + 90, box.Y + 50, box.Width - 116, 52), left);
+            }
+
+            // The voice assistant: listening or not, what it heard, and its answer.
+            if ((parts & HudParts.Assistant) != 0 && (r.Listening || r.Reply.Length > 0))
+            {
+                var box = new RectangleF(HudWidth - M - 700, HudHeight - M - 150, 700, 150);
+                HudPanel(g, box);
+                using Font label = Face(20, FontStyle.Bold);
+                using Font reply = Face(32, FontStyle.Bold);
+                using var mono = new Font("Consolas", 24, FontStyle.Regular, GraphicsUnit.Pixel);
+                Color dot = r.Listening ? Accent : Color.FromArgb(140, 170, 184, 210);
+                using (var db = new SolidBrush(dot)) g.FillEllipse(db, box.Right - 46, box.Y + 22, 16, 16);
+                using (var halo = new Pen(Color.FromArgb(90, dot), 2)) g.DrawEllipse(halo, box.Right - 52, box.Y + 16, 28, 28);
+                g.DrawString(r.Listening ? "LISTENING  ·  SAY \"SHIFT\"" : "VOICE OFF", label, accent, new RectangleF(box.X + 30, box.Y + 12, box.Width - 100, 36), left);
+                if (r.Heard.Length > 0) g.DrawString("›  " + r.Heard, mono, muted, new RectangleF(box.X + 30, box.Y + 50, box.Width - 60, 36), left);
+                if (r.Reply.Length > 0) g.DrawString(r.Reply, reply, ink, new RectangleF(box.X + 30, box.Y + 90, box.Width - 60, 48), left);
+            }
+        }
+        return picture;
+    }
+
+    static readonly Color Warm = Color.FromArgb(255, 255, 170, 90);
+
+    /// <summary>A heads-up panel: dark glass, a thin rim, and brighter corner marks.</summary>
+    static void HudPanel(Graphics g, RectangleF box, Color? rim = null, float radius = 20)
+    {
+        Color c = rim ?? Accent;
+        using (GraphicsPath path = Ui.Rounded(box, radius))
+        {
+            using (var back = new SolidBrush(Color.FromArgb(150, 4, 8, 18))) g.FillPath(back, path);
+            using (var pen = new Pen(Color.FromArgb(70, c), 1.5f)) g.DrawPath(pen, path);
+        }
+        using var mark = new Pen(Color.FromArgb(220, c), 3f);
+        float k = 22, x0 = box.Left, y0 = box.Top, x1 = box.Right, y1 = box.Bottom;
+        g.DrawLine(mark, x0 + radius, y0, x0 + radius + k, y0);
+        g.DrawLine(mark, x1 - radius - k, y1, x1 - radius, y1);
+    }
+
+    /// <summary>A ring filled clockwise from the top by <paramref name="amount"/> (0 to 1), with faint ticks.</summary>
+    static void Gauge(Graphics g, RectangleF ring, float amount, Color c, float width)
+    {
+        using (var track = new Pen(Color.FromArgb(50, c), width)) g.DrawEllipse(track, ring);
+        if (amount > 0.002f)
+            using (var arc = new Pen(c, width) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                g.DrawArc(arc, ring, -90, 360 * Math.Min(amount, 1f));
+        using var tick = new Pen(Color.FromArgb(90, c), 1.5f);
+        float cx = ring.X + ring.Width / 2, cy = ring.Y + ring.Height / 2, rOut = ring.Width / 2 + width + 5, rIn = rOut - 6;
+        for (int i = 0; i < 12; i++)
+        {
+            float a = i * MathF.PI / 6;
+            g.DrawLine(tick, cx + rIn * MathF.Cos(a), cy + rIn * MathF.Sin(a), cx + rOut * MathF.Cos(a), cy + rOut * MathF.Sin(a));
+        }
+    }
+
+    public const int CommandsWidth = 1700, CommandsHeight = 1080;
+
+    /// <summary>The commands box in the glasses: the everyday keys, voice phrases, hand signs and controller buttons.</summary>
+    public static Bitmap CommandsBox(IReadOnlyList<Commands.Group> groups)
+    {
+        Bitmap picture = NewPicture(CommandsWidth, CommandsHeight, out Graphics g);
+        using (g)
+        {
+            g.Clear(Color.Transparent);
+            var box = new RectangleF(2, 2, CommandsWidth - 4, CommandsHeight - 4);
+            using (GraphicsPath path = Ui.Rounded(box, 30))
+            {
+                using (var back = new SolidBrush(Color.FromArgb(232, 6, 9, 20))) g.FillPath(back, path);
+                using (var rim = new Pen(Color.FromArgb(110, Accent), 2)) g.DrawPath(rim, path);
+            }
+            using var ink = new SolidBrush(Ink);
+            using var muted = new SolidBrush(Color.FromArgb(210, 170, 184, 210));
+            using var accent = new SolidBrush(Accent);
+            using Font title = Face(44, FontStyle.Bold);
+            using Font head = Face(28, FontStyle.Bold);
+            using Font does = Face(22);
+            using var key = new Font("Consolas", 24, FontStyle.Bold, GraphicsUnit.Pixel);
+            var one = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
+            g.DrawString("Commands", title, ink, 44, 30);
+            g.DrawString("Ctrl+Alt+/  or  \"Shift, close\"  hides this", does, muted, new RectangleF(330, 30, CommandsWidth - 380, 58), one);
+
+            // Three columns: keys, voice, then hands and controller together.
+            float colW = (CommandsWidth - 88 - 2 * 30) / 3f, top = 112;
+            var columns = new List<List<Commands.Group>> { new(), new(), new() };
+            foreach (Commands.Group grp in groups)
+                columns[grp.Title switch { "Keys" => 0, "Voice" => 1, _ => 2 }].Add(grp);
+            for (int c = 0; c < 3; c++)
+            {
+                float x = 44 + c * (colW + 30), y = top;
+                foreach (Commands.Group grp in columns[c])
+                {
+                    g.DrawString(grp.Title.ToUpperInvariant(), head, accent, x, y);
+                    string prefix = grp.Title switch { "Keys" => "Ctrl+Alt+", "Voice" => "Shift, ", _ => "" };
+                    if (prefix.Length > 0) g.DrawString(prefix + "…", does, muted, new RectangleF(x + 150, y + 2, colW - 150, 34), one);
+                    y += 46;
+                    foreach (Commands.Entry e in grp.Entries.Where(e => e.Everyday))
+                    {
+                        if (y > CommandsHeight - 66) break;
+                        g.DrawString(e.Trigger, key, ink, new RectangleF(x, y, colW, 32), one);
+                        g.DrawString(e.Does, does, muted, new RectangleF(x + 14, y + 27, colW - 14, 28), one);
+                        y += 56;
+                    }
+                    y += 16;
+                }
+                if (c > 0)
+                    using (var rule = new Pen(Color.FromArgb(50, Accent), 1.5f))
+                        g.DrawLine(rule, x - 16, top, x - 16, CommandsHeight - 50);
             }
         }
         return picture;

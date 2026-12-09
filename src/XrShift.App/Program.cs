@@ -46,7 +46,7 @@ internal static class Program
             return sent ? 0 : 2;
         }
         if (args.Contains("--virtual")) return VirtualStatus(Option(args, "--virtual"));
-        if (Option(args, "--settings-shot") is { } settingsShot) return SettingsShot(settingsShot, Option(args, "--page"), args.Contains("--stationary"));
+        if (Option(args, "--settings-shot") is { } settingsShot) return SettingsShot(settingsShot, Option(args, "--page"), args.Contains("--stationary") || args.Contains("--wide"), args.Contains("--wide"));
 
         string? shot = Option(args, "--shot");
         if (shot is not null) return Shot(shot, args);
@@ -227,6 +227,16 @@ internal static class Program
         IReadOnlyList<DisplayInfo> sources = displays.Where(d => !d.IsGlasses).ToList();
         Layout layout = LayoutStore.WithScreensFor((LayoutStore.Load() ?? new Workspace()).Current.Layout, sources, optics);
         bool live = args.Contains("--capture");
+        // --canvas: stationary, the picture the glasses hold still (--wide: their 32:9 UltraWide), laid out with
+        // --preset One|Two|Three|MainAndSide|Grid (side by side by default on the wide picture).
+        bool canvas = args.Contains("--canvas") || args.Contains("--wide");
+        if (canvas)
+        {
+            int w = args.Contains("--wide") ? 3840 : 1920;
+            optics = DisplayOptics.HeldCanvas(w, 1080, view.HeldFovFor(w / 1080f));
+            CanvasPreset preset = Enum.TryParse(Option(args, "--preset"), true, out CanvasPreset p) ? p : w > 1920 ? CanvasPreset.Two : CanvasPreset.One;
+            layout = CanvasLayout.Arrange(layout, preset, _ => (1920, 1080), optics);
+        }
 
         using var renderer = new Renderer(optics.Width, optics.Height, displays.FirstOrDefault(d => d.IsGlasses)?.DeviceName);
         using var scene = new SpaceScene(renderer, live);
@@ -243,7 +253,7 @@ internal static class Program
 
         Quaternion trim = Quaternion.CreateFromYawPitchRoll(0, -view.LevelDeg * DegToRad, view.RollDeg * DegToRad);
         scene.Look(head * trim, false, false, 1f, Number(args, "--easy", view.EasyReading), view.PeekDown);
-        scene.PointToHiddenScreens(head * trim, optics, view.EdgeArrows);
+        scene.PointToHiddenScreens(head * trim, optics, view.EdgeArrows && !canvas);
         // --home: XR Home's panel straight ahead with made-up windows, the second tile lit (to check how it looks).
         if (args.Contains("--home"))
         {
@@ -260,7 +270,14 @@ internal static class Program
         }
         // --hud: the heads-up strip with made-up readings (to check how it looks).
         if (args.Contains("--hud"))
-            scene.SetHud(true, Pictures.Hud(new Hud.Reading("14:05", "Mon 7 Dec", 64, false, "Midnight City  ·  M83", 12, 34)));
+            scene.SetHud(true, Pictures.Hud(new Hud.Reading("14:05", "Mon 7 Dec", 64, false, "Midnight City  ·  M83", 12, 34)
+            {
+                Seconds = 42, Mode = "Stationary", Profile = "Main", Fps = 120, LatencyMs = 8, Listening = true,
+                Heard = "status report", Reply = "Good afternoon. All systems normal.", TimerLeft = TimeSpan.FromSeconds(272), TimerTotal = 300,
+            }));
+        // --commands: the commands box.
+        if (args.Contains("--commands"))
+            scene.SetCommands(true, Pictures.CommandsBox(Commands.All()));
         // --aim: a hand ray from the right shoulder to a spot 10 degrees right and 5 down, 2 m away, half pinched (to check how it looks).
         if (args.Contains("--aim"))
         {
@@ -285,7 +302,13 @@ internal static class Program
             var card = XrShift.Scene.ButtonBar.StartCard(0, 0);
             scene.SetBar(true, true, 0, 0, Pictures.Bar(card, 1));
         }
-        renderer.Draw(head * trim, optics);
+        if (canvas)
+        {
+            // The camera stays on the held picture; only things fixed to the view follow the head.
+            renderer.LockedLook = head * trim;
+            renderer.Draw(Quaternion.Identity, optics);
+        }
+        else renderer.Draw(head * trim, optics);
 
         using Bitmap picture = renderer.Capture();
         SavePng(picture, path);
@@ -295,15 +318,20 @@ internal static class Program
     }
 
     /// <summary>Draws the settings window as it would open, for checking its look without a person at the screen.</summary>
-    static int SettingsShot(string path, string? page, bool stationary)
+    static int SettingsShot(string path, string? page, bool stationary, bool wide)
     {
         ViewSettings view = ViewSettings.Load();
         DisplayOptics optics = DisplayOptics.OnePro with { HorizontalFovDeg = view.FovDeg };
         IReadOnlyList<DisplayInfo> sources = Displays.List().Where(d => !d.IsGlasses).ToList();
         Workspace workspace = LayoutStore.Load() ?? new Workspace();
         Layout layout = LayoutStore.WithScreensFor(workspace.Current.Layout, sources, optics);
+        int canvasWidth = wide ? 3840 : 1920;
+        if (stationary)
+            layout = CanvasLayout.Arrange(layout, wide ? CanvasPreset.Two : CanvasPreset.One, _ => (1920, 1080),
+                DisplayOptics.HeldCanvas(canvasWidth, 1080, view.HeldFovFor(canvasWidth / 1080f)));
 
         using var settings = new SettingsWindow(layout, view, sources, "Ctrl+Alt+0") { HideOnClose = false };
+        settings.SetCanvas(canvasWidth, 1080);
         settings.SetProfiles(workspace.Profiles.Select(p => p.Name).ToList(), workspace.Active);
         Rectangle home = (sources.FirstOrDefault(d => d.Primary) ?? sources[0]).Bounds;
         settings.Location = new Point(home.Left + 40, home.Top + 40);

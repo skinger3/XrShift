@@ -165,4 +165,27 @@ public class PresetTests
         Assert.False(next.Screens[1].Visible); // hidden stays hidden
         Assert.False(Presets.IsSqueezed(next));
     }
+
+    [Fact]
+    public void StationaryRoomWithNothingAheadTurnsTheMainScreenToTheFront()
+    {
+        // The user's saved room (2026-12-08): the laptop 59 degrees left, a monitor 58 right, a strong curve.
+        var room = new Layout { Screens = [
+            new ScreenSpec { Id = "laptop", YawDeg = 58.8f, PitchDeg = -3, CurveDeg = 50.9f, TurnDeg = 10 },
+            new ScreenSpec { Id = "extra", YawDeg = -58.3f, PitchDeg = 5 } ] };
+        Layout front = Presets.FacingYou(room, "laptop");
+        Assert.Equal(0, front.Find("laptop")!.YawDeg);
+        Assert.Equal(0, front.Find("laptop")!.TurnDeg);
+        Assert.True(front.Find("laptop")!.CurveDeg <= 20);
+        Assert.Equal(-117.1f, front.Find("extra")!.YawDeg, 1); // keeps its place beside it
+        // Already a screen ahead: nothing changes.
+        Assert.Same(front, Presets.FacingYou(front, "laptop"));
+    }
+
+    [Fact]
+    public void AScreenSavedTwiceIsReadOnce()
+    {
+        var twice = new Layout { Screens = [new ScreenSpec { Id = "a", YawDeg = 1 }, new ScreenSpec { Id = "a", YawDeg = 2 }] };
+        Assert.Single(twice.Sanitized().Screens);
+    }
 }

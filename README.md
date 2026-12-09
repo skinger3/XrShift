@@ -17,9 +17,9 @@ XR glasses are a big private screen you can wear. Out of the box, though, Window
 **Choose how the screens behave.** The button on your glasses picks between two modes, and XrShift notices the change on its own. Each mode keeps its own screens and profiles.
 
 - **Follow:** screens all around you, in every direction. Turn your head and they stay put; keep turning and you'll find the next one.
-- **Stationary:** the glasses use their camera to hold the picture still in the room. Lean in, walk up close, and the screen stays where it is. Your screens appear in front of you the moment you switch. To move one, look at it and press **Ctrl+Alt+P**, then look where you want it and press **Ctrl+Alt+P** again. When you look at a screen and hold still for a moment, the glasses glide over to it.
+- **Stationary:** the glasses hold one flat picture still in front of you, rock-steady, and XrShift lays your screens out on it like windows on a monitor: sharp, flat, and they never move by themselves. Pick a layout (one screen, side by side, three, main + 2, grid), or drag screens around a picture of what the glasses show. Turn on the glasses' **UltraWide 32:9** and you get room for two full-size screens side by side; XrShift notices and keeps a layout just for it. In the glasses, **Ctrl+Alt+T** steps through the layouts and **Ctrl+Alt+F** lets one screen fill the view.
 
-![The room from above: drag a screen onto a wall, in or out for distance](docs/images/stationary.png)
+![Stationary in UltraWide: two full screens side by side on the glasses' 32:9 picture](docs/images/stationary.png)
 
 **Arrange them like furniture.** Drag screens around a picture of the room from above, or around a picture of what's in front of you. Sizes are in inches and distances in feet, so "a 100-inch screen 10 feet away" means what it says. You can turn a screen to sit flat on a side wall, curve it, dim it, or make it a little heads-up screen that follows you. Presets lay everything out in one click: Row, Curve, 2 rows, Focus, and **Cinema** (one big curved screen, the rest out of the way).
 
@@ -103,7 +103,10 @@ These work from any program.
 | Ctrl+Alt+L | Look to point: off, jump, follow |
 | Ctrl+Alt+M | Bring the mouse to where you're looking |
 | Ctrl+Alt+P | Move the screen you're looking at: press, look where you want it, press again |
-| Ctrl+Alt+I | Heads-up info on or off |
+| Ctrl+Alt+T | Next layout (one screen, side by side, three, main + 2, grid) |
+| Ctrl+Alt+F | Focus: the screen you look at fills the view; again brings the others back |
+| Ctrl+Alt+I | Heads-up display on or off |
+| Ctrl+Alt+/ | Every command, in the glasses (also on the app's Commands page) |
 | Ctrl+Alt+PgUp / PgDn | Everything bigger or smaller |
 | Ctrl+Alt+B | Hide all screens for a moment |
 | Ctrl+Alt+A | Arrows to other screens on or off |
@@ -130,7 +133,8 @@ These work from any program.
 ## Good to know
 
 - **Follow mode tracks turning, not moving.** If you lean or walk, the screens come with you. Over a long time "straight ahead" can drift a little; Ctrl+Alt+0 recentres.
-- **In Stationary mode the glasses hold one picture at a time.** XrShift remembers every screen you place around the room, but you see one direction at a time. Turn to another screen and the glasses glide to it.
+- **In Stationary mode your screens share the one picture the glasses hold.** For more room, turn on the glasses' UltraWide mode, or use Follow mode, where screens can be all around you.
+- **Follow mode has anti-shake.** Screens Follow options > Anti-shake smooths away tiny head movements so screens sit still; a real turn is followed at once.
 - **Each extra monitor costs a little.** Windows' compositor gets slightly slower with every extra desktop. Pinned windows cost almost nothing, so use them where you can.
 - **Hand tracking needs decent light.** The camera sees in grey.
 - **Tested on one laptop with one pair of glasses so far.** Reports from other setups are very welcome; please open an issue.

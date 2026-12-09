@@ -150,42 +150,28 @@ def main():
         base_options=BaseOptions(model_asset_path=args.model),
         running_mode=vision.RunningMode.VIDEO,
         num_hands=args.hands,
-        min_hand_detection_confidence=0.35,
-        min_hand_presence_confidence=0.4,
-        min_tracking_confidence=0.4,
+        min_hand_detection_confidence=0.28,
+        min_hand_presence_confidence=0.33,
+        min_tracking_confidence=0.33,
     )
-    # A second look, at the middle of the picture enlarged, when the whole picture shows no hand: a hand held
-    # further away is small in this low-resolution camera, and the detector misses small hands.
-    zoom_options = vision.HandLandmarkerOptions(
-        base_options=BaseOptions(model_asset_path=args.model),
-        running_mode=vision.RunningMode.IMAGE,
-        num_hands=args.hands,
-        min_hand_detection_confidence=0.35,
-        min_hand_presence_confidence=0.4,
-    )
-    # The glasses' camera is set up for their own tracking: its picture is dark even in a lit room (about 30 of 255
-    # measured on 2026-11-30). Auto: stretch each picture so its darkest and brightest few percent span the whole
-    # range (eased over frames, so it does not pump), then a curve that brings the middle tones to mid-grey, then
-    # a light local evening-out. Strong: the same, smoothed against the noise that brightening brings out.
-    clahe = cv2.createCLAHE(clipLimit=3.0 if args.light >= 2 else 2.0, tileGridSize=(8, 8))
+    # The camera's picture carries a fine checkerboard of noise on every pixel. Measured on a 10 s recording of
+    # raised hands in a lit room (2026-12-07): the old brightening (curve + local contrast) made that noise louder
+    # and found a hand in 0 of 150 pictures. Averaging each 2x2 block cancels the checkerboard exactly; then a plain
+    # stretch of the darkest and brightest few percent to the whole range (eased over frames, so it does not pump)
+    # found a hand in 112 of 150, often both. A curve or local contrast on top only lost hands again.
+    # Light: 0 smoothing only, 1 (auto) smoothing and stretch, 2 (strong) brighter still, for a dim room.
     level = [None, None]
-    curve = [None, 0.0]
+    strong = np.array([min(255, int(255 * (i / 255) ** 0.8)) for i in range(256)], dtype=np.uint8)
 
-    def expose(raw, sample):
-        lo, hi = (float(v) for v in np.percentile(sample, (2, 99.5)))
+    def expose(smooth):
+        lo, hi = (float(v) for v in np.percentile(smooth[::4, ::4], (1, 99.5)))
         if level[0] is None:
             level[0], level[1] = lo, hi
         else:
             level[0] += (lo - level[0]) * 0.2
             level[1] += (hi - level[1]) * 0.2
         span = max(level[1] - level[0], 16.0)
-        stretched = cv2.convertScaleAbs(raw, alpha=255.0 / span, beta=-level[0] * 255.0 / span)
-        mid = max(float(stretched[::4, ::4].mean()) / 255.0, 0.02)
-        gamma = min(1.0, max(0.35, np.log(0.45) / np.log(mid)))
-        if curve[0] is None or abs(gamma - curve[1]) > 0.02:
-            curve[0] = np.array([min(255, int(255 * (i / 255) ** gamma)) for i in range(256)], dtype=np.uint8)
-            curve[1] = gamma
-        return cv2.LUT(stretched, curve[0])
+        return cv2.convertScaleAbs(smooth, alpha=255.0 / span, beta=-level[0] * 255.0 / span)
     last_preview = [0.0]
     source = frames_from_file(args.replay) if args.replay else frames_from_socket(args.host, args.camera_port, idle)
     last_ms = -1
@@ -195,8 +181,7 @@ def main():
     folder = os.path.dirname(os.path.abspath(args.model))
     request, recording = os.path.join(folder, "record-request"), os.path.join(folder, "recording.bin")
     record = [None, 0, 0.0]  # file, frames left, when last checked
-    with vision.HandLandmarker.create_from_options(options) as landmarker, \
-            vision.HandLandmarker.create_from_options(zoom_options) as zoomer:
+    with vision.HandLandmarker.create_from_options(options) as landmarker:
         for picture, width, packet in source:
             now = time.monotonic()
             if record[0] is None and now - record[2] >= 1.0:
@@ -222,12 +207,13 @@ def main():
             raw = np.ascontiguousarray(picture)
             sample = raw[::4, ::4]
             lum, sd = float(sample.mean()), float(sample.std())
+            smooth = cv2.blur(raw, (2, 2))
             if args.light >= 2:
-                grey = clahe.apply(cv2.GaussianBlur(expose(raw, sample), (3, 3), 0))
+                grey = cv2.LUT(expose(smooth), strong)
             elif args.light == 1:
-                grey = clahe.apply(expose(raw, sample))
+                grey = expose(smooth)
             else:
-                grey = clahe.apply(raw)
+                grey = smooth
             rgb = cv2.cvtColor(grey, cv2.COLOR_GRAY2RGB)
             result = landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ms)
 
@@ -243,14 +229,6 @@ def main():
                 return out
 
             hands = found(result)
-            if not hands:
-                # The middle 60% of the picture, a little low (where a raised hand usually is), enlarged.
-                h, w = rgb.shape[:2]
-                cw, ch = int(w * 0.6), int(h * 0.6)
-                x0, y0 = (w - cw) // 2, min(h - ch, int(h * 0.3))
-                crop = cv2.resize(np.ascontiguousarray(rgb[y0:y0 + ch, x0:x0 + cw]), (w, h), interpolation=cv2.INTER_LINEAR)
-                zoomed = zoomer.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=crop))
-                hands = found(zoomed, x0 / w, y0 / h, cw / w, ch / h)
             send({"t": round(now - started, 3), "camera": True, "w": int(width), "h": int(picture.shape[0]),
                   "lum": round(lum), "sd": round(sd), "hands": hands})
             if now - last_preview[0] >= 0.25:

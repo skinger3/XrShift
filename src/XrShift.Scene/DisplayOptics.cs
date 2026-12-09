@@ -17,6 +17,20 @@ public sealed record DisplayOptics(int Width, int Height, float HorizontalFovDeg
     /// </summary>
     public static DisplayOptics OnePro { get; } = new(1920, 1080, 50.7f);
 
+    /// <summary>
+    /// Stationary: the view is the flat picture the glasses themselves hold still in the room (their Anchor or
+    /// UltraWide mode). XrShift's camera then never moves, and every screen lies flat on that picture, so a screen
+    /// is drawn as a plain rectangle of the PC's pixels: as sharp as the glasses can show, never bent or stretched.
+    /// </summary>
+    public bool Canvas { get; init; }
+
+    /// <summary>The picture the glasses hold still: its pixels and how wide it looks from where you sit.</summary>
+    public static DisplayOptics HeldCanvas(int width, int height, float horizontalFovDeg) =>
+        new(width, height, horizontalFovDeg) { Canvas = true };
+
+    /// <summary>Pixels from the middle of the picture to its edge, as a distance: the focal length in pixels.</summary>
+    public float FocalPixels => Width / 2f / MathF.Tan(HorizontalFovDeg * DegToRad / 2f);
+
     public float Aspect => (float)Width / Height;
 
     public float VerticalFovDeg =>

@@ -35,7 +35,7 @@ internal sealed class SpaceScene : IDisposable
     readonly Dictionary<string, System.Drawing.Size> _captureSizes = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, Rectangle> _captureBounds = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, long> _refused = new(StringComparer.OrdinalIgnoreCase); // source -> when it was last refused
-    readonly SceneItem _ruler, _crosshair, _status, _hands, _menu, _edges, _ray, _cursor, _home, _bar, _card, _dwell, _hud;
+    readonly SceneItem _ruler, _crosshair, _status, _hands, _menu, _edges, _ray, _cursor, _home, _bar, _card, _dwell, _hud, _commands;
     int _dwellLook = -1;
     int _cursorLook = -1;
     string _edgesShown = "";
@@ -139,10 +139,16 @@ internal sealed class SpaceScene : IDisposable
             [0, 1, 2, 2, 1, 3]), strip, distance: 0.45f);
         _ray.Visible = false;
 
-        // The heads-up strip, along the top of the view.
+        // The heads-up display: a see-through layer over nearly the whole view, its panels in the corners. Drawn over the
+        // room without a depth test, and first of the things fixed to the view, so the menu, pointer and commands box draw over it.
         using (Bitmap hud = new Bitmap(Pictures.HudWidth, Pictures.HudHeight))
-            _hud = renderer.Add(PanelMesh.HeadLocked(0, 12.3f, 30f, 30f * Pictures.HudHeight / Pictures.HudWidth), hud, headLocked: true);
+            _hud = renderer.Add(PanelMesh.HeadLocked(0, 0, HudDegreesWide, HudDegreesWide * Pictures.HudHeight / Pictures.HudWidth, 1f), hud, headLocked: true, distance: 5f);
         _hud.Visible = false;
+        _hud.Overlay = true;
+        // The commands box, in the middle of the view.
+        using (Bitmap commands = new Bitmap(Pictures.CommandsWidth, Pictures.CommandsHeight))
+            _commands = renderer.Add(PanelMesh.HeadLocked(0, 0, 38f, 38f * Pictures.CommandsHeight / Pictures.CommandsWidth, 1.2f), commands, headLocked: true, distance: 1.2f);
+        _commands.Visible = false;
 
         const float statusDegreesWide = 26f;
         using (Bitmap status = Pictures.Status(""))
@@ -256,7 +262,21 @@ internal sealed class SpaceScene : IDisposable
             a.X, a.Y, a.Z, 1);
     }
 
-    /// <summary>Shows or hides the heads-up strip, with a new picture if one is given (disposed here). Drawing thread only.</summary>
+    /// <summary>How wide the heads-up layer is: a little inside the glasses' 50 degrees, so its corners stay sharp.</summary>
+    public const float HudDegreesWide = 44f;
+
+    /// <summary>Shows or hides the commands box, with a new picture if one is given (disposed here). Drawing thread only.</summary>
+    public void SetCommands(bool visible, Bitmap? picture)
+    {
+        if (picture is not null)
+        {
+            _renderer.SetPicture(_commands, picture);
+            picture.Dispose();
+        }
+        _commands.Visible = visible;
+    }
+
+    /// <summary>Shows or hides the heads-up display, with a new picture if one is given (disposed here). Drawing thread only.</summary>
     public void SetHud(bool visible, Bitmap? picture)
     {
         if (picture is not null)

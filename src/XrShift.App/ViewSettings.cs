@@ -58,7 +58,26 @@ internal sealed record ViewSettings
     /// Stationary mode: how wide the picture the glasses hold still is, in degrees. It matches the screen size set
     /// in the glasses' own menu; bigger leaves room for screens further to the sides, at the cost of sharpness.
     /// </summary>
-    public float HeldFovDeg { get; init; } = DisplayOptics.OnePro.HorizontalFovDeg;
+    /// <summary>The screen size and distance set in the glasses' own menu (Spatial Screen), for stationary mode.
+    /// The One Pro starts at 171 inches at 4 m: the whole view, about 50.7 degrees across.</summary>
+    public float GlassesInches { get; init; } = 171f;
+    public float GlassesMeters { get; init; } = 4f;
+    public const float MinGlassesInches = 40, MaxGlassesInches = 400, MinGlassesMeters = 1, MaxGlassesMeters = 10;
+    /// <summary>How wide the picture the glasses hold still is, from their menu's size and distance (16:9).</summary>
+    public float HeldFovDeg => HeldAngle(GlassesInches, GlassesMeters);
+    /// <summary>The same for a picture of another shape: 32:9 in the glasses' UltraWide mode.</summary>
+    public float HeldFovFor(float aspect) => HeldAngle(GlassesInches, GlassesMeters, aspect);
+    public static float HeldAngle(float inches, float meters, float aspect = 16f / 9f)
+    {
+        float wide = inches * 0.0254f * aspect / MathF.Sqrt(aspect * aspect + 1f); // the picture's width from its diagonal
+        return Math.Clamp(2f * MathF.Atan(wide / 2f / MathF.Max(meters, 0.5f)) * 180f / MathF.PI, 20f, 150f);
+    }
+    /// <summary>
+    /// Follow mode anti-shake: head movements up to about this many degrees are smoothed away so screens sit still.
+    /// 0 is off. The glasses' own Stabilizer does this in their Anchor mode; this is XrShift's for Follow.
+    /// </summary>
+    public float SteadyDeg { get; init; } = 0.4f;
+    public static readonly (string Name, float Degrees)[] SteadyLevels = [("Off", 0f), ("Light", 0.2f), ("Medium", 0.4f), ("Strong", 0.8f)];
     /// <summary>Arrows at the edges of the view point the way to screens that are out of sight.</summary>
     public bool EdgeArrows { get; init; } = true;
     /// <summary>Reading without glasses or contacts: 0 = off, 1 = strongest sharpening and contrast.</summary>
@@ -70,6 +89,9 @@ internal sealed record ViewSettings
     public bool HandAim { get; init; } = true;
     /// <summary>How wide the glasses' camera sees, degrees: lines the hand's ray up with what it points at.</summary>
     public float CameraFovDeg { get; init; } = 70f;
+    /// <summary>How far the pointer travels for a hand movement: 1 is a plain ray from the shoulder, higher needs less arm.</summary>
+    public float HandReach { get; init; } = 1.6f;
+    public const float MinHandReach = 1f, MaxHandReach = 2.5f;
     public const float MinCameraFovDeg = 40, MaxCameraFovDeg = 120;
     /// <summary>The camera picture arrives upside down.</summary>
     public bool CameraFlipped { get; init; }
@@ -88,6 +110,10 @@ internal sealed record ViewSettings
     public bool VrSteady { get; init; } = true;
     /// <summary>Heads-up strip at the top of the view: time, battery, what is playing, how busy the PC is.</summary>
     public bool Hud { get; init; }
+    /// <summary>Which parts of the heads-up display show (<see cref="HudParts"/> flags).</summary>
+    public int HudParts { get; init; } = App.HudParts.All;
+    /// <summary>The voice assistant answers out loud, as well as in the heads-up display.</summary>
+    public bool VoiceReplies { get; init; } = true;
     /// <summary>Spoken commands through Windows' own offline speech recognition ("screens, recentre").</summary>
     public bool Voice { get; init; }
     /// <summary>A game controller can drive XrShift: View + Menu together opens the quick menu in the glasses.</summary>
@@ -99,7 +125,6 @@ internal sealed record ViewSettings
     /// glasses whose 3840x1080 is a flat ultrawide picture.
     /// </summary>
     public bool Wide3D { get; init; } = true;
-    public const float MinHeldFovDeg = 30, MaxHeldFovDeg = 150;
 
     public static ViewSettings Default { get; } = new();
 
@@ -123,14 +148,14 @@ internal sealed record ViewSettings
     }
 
     public string ToText() => string.Create(CultureInfo.InvariantCulture,
-        $"delay={DelayMs:F1};fov={FovDeg:F2};level={LevelDeg:F2};roll={RollDeg:F2};ruler={(Ruler ? 1 : 0)};look={(LookPointer ? (LookFollow ? 2 : 1) : 0)};focus={(LookFocus ? 1 : 0)};zoom={Zoom:F2};dim={(Dim ? 1 : 0)};drift={(Follow ? 1 : 0)};break={BreakMinutes};hands={(Hands ? 1 : 0)};held={HeldFovDeg:F1};arrows={(EdgeArrows ? 1 : 0)};easy={EasyReading:F2};peek={(PeekDown ? 1 : 0)};aim={(HandAim ? 1 : 0)};camfov={CameraFovDeg:F1};camflip={(CameraFlipped ? 1 : 0)};lookclick={(LookClick ? 1 : 0)};bar={(ScreenControls ? 1 : 0)};lock={(LockScreens ? 1 : 0)};light={HandLight};vrsteady={(VrSteady ? 1 : 0)};hud={(Hud ? 1 : 0)};voice={(Voice ? 1 : 0)};pad={(Gamepad ? 1 : 0)};tour={(TourDone ? 1 : 0)};wide3d={(Wide3D ? 1 : 0)}");
+        $"delay={DelayMs:F1};fov={FovDeg:F2};level={LevelDeg:F2};roll={RollDeg:F2};ruler={(Ruler ? 1 : 0)};look={(LookPointer ? (LookFollow ? 2 : 1) : 0)};focus={(LookFocus ? 1 : 0)};zoom={Zoom:F2};dim={(Dim ? 1 : 0)};drift={(Follow ? 1 : 0)};break={BreakMinutes};hands={(Hands ? 1 : 0)};gin={GlassesInches:F0};gm={GlassesMeters:F1};arrows={(EdgeArrows ? 1 : 0)};easy={EasyReading:F2};peek={(PeekDown ? 1 : 0)};aim={(HandAim ? 1 : 0)};camfov={CameraFovDeg:F1};camflip={(CameraFlipped ? 1 : 0)};lookclick={(LookClick ? 1 : 0)};bar={(ScreenControls ? 1 : 0)};lock={(LockScreens ? 1 : 0)};light={HandLight};vrsteady={(VrSteady ? 1 : 0)};hud={(Hud ? 1 : 0)};voice={(Voice ? 1 : 0)};pad={(Gamepad ? 1 : 0)};tour={(TourDone ? 1 : 0)};wide3d={(Wide3D ? 1 : 0)};reach={HandReach:F2};hudparts={HudParts};replies={(VoiceReplies ? 1 : 0)};steady={SteadyDeg:F2}");
 
     /// <summary>Reads the saved text. Settings added in later versions may be missing; the two original ones may not.</summary>
     public static bool TryParse(string text, out ViewSettings settings)
     {
         settings = Default;
         float? delay = null, fov = null;
-        float level = 0, roll = 0, ruler = 0, look = 0, focus = 0, zoom = 1, dimmed = 0, drift = 0, rest = 0, hands = 0, held = DisplayOptics.OnePro.HorizontalFovDeg, arrows = 1, easy = 0, peek = 0, aim = 1, camfov = 70, camflip = 0, lookclick = 0, bar = 1, locked = 0, light = 1, vrsteady = 1, hud = 0, voice = 0, pad = 1, tour = 0, wide3d = 1;
+        float level = 0, roll = 0, ruler = 0, look = 0, focus = 0, zoom = 1, dimmed = 0, drift = 0, rest = 0, hands = 0, held = 0, gin = 0, gm = 0, arrows = 1, easy = 0, peek = 0, aim = 1, camfov = 70, camflip = 0, lookclick = 0, bar = 1, locked = 0, light = 1, vrsteady = 1, hud = 0, voice = 0, pad = 1, tour = 0, wide3d = 1, reach = 1.6f, hudparts = App.HudParts.All, replies = 1, steady = 0.4f;
         foreach (string part in text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             string[] kv = part.Split('=');
@@ -151,11 +176,17 @@ internal sealed record ViewSettings
                 case "break": rest = value; break;
                 case "hands": hands = value; break;
                 case "held": held = value; break;
+                case "gin": gin = value; break;
+                case "gm": gm = value; break;
                 case "arrows": arrows = value; break;
                 case "easy": easy = value; break;
                 case "peek": peek = value; break;
                 case "aim": aim = value; break;
                 case "camfov": camfov = value; break;
+                case "reach": reach = value; break;
+                case "hudparts": hudparts = value; break;
+                case "replies": replies = value; break;
+                case "steady": steady = value; break;
                 case "camflip": camflip = value; break;
                 case "lookclick": lookclick = value; break;
                 case "bar": bar = value; break;
@@ -187,12 +218,20 @@ internal sealed record ViewSettings
             LookFocus = focus != 0,
             Zoom = Math.Clamp(zoom, MinZoom, MaxZoom),
             Dim = dimmed != 0,
-            HeldFovDeg = Math.Clamp(held, MinHeldFovDeg, MaxHeldFovDeg),
+            // Older files kept an angle ("held"); a sensible one becomes the size at 4 m, anything else the default.
+            GlassesMeters = gm > 0 ? Math.Clamp(gm, MinGlassesMeters, MaxGlassesMeters) : 4f,
+            GlassesInches = gin > 0 ? Math.Clamp(gin, MinGlassesInches, MaxGlassesInches)
+                : held is >= 30 and <= 70 ? MathF.Round(2f * 4f * MathF.Tan(held / 2f * MathF.PI / 180f) / (0.0254f * 16f / MathF.Sqrt(337f)))
+                : 171f,
             EdgeArrows = arrows != 0,
             EasyReading = Math.Clamp(easy, 0f, 1f),
             PeekDown = peek != 0,
             HandAim = aim != 0,
             CameraFovDeg = Math.Clamp(camfov, MinCameraFovDeg, MaxCameraFovDeg),
+            HandReach = Math.Clamp(reach, MinHandReach, MaxHandReach),
+            HudParts = (int)hudparts & App.HudParts.All,
+            VoiceReplies = replies != 0,
+            SteadyDeg = Math.Clamp(steady, 0f, 1.5f),
             CameraFlipped = camflip != 0,
             LookClick = lookclick != 0,
             ScreenControls = bar != 0,
@@ -212,8 +251,13 @@ internal sealed record ViewSettings
 /// <summary>Where the arrangement of screens is kept between runs.</summary>
 internal static class LayoutStore
 {
-    // Follow mode keeps the original file; stationary mode (the glasses holding their picture still) has its own.
-    static string FilePath(bool stationary) => Path.Combine(TrackingConfig.Folder, stationary ? "layout-stationary.json" : "layout.json");
+    // Follow mode keeps the original file; stationary mode (the glasses holding their picture still) has its own,
+    // and so does the glasses' UltraWide mode (a 32:9 picture held still), where two screens fit side by side.
+    static string FilePath(bool stationary) => Path.Combine(TrackingConfig.Folder,
+        !stationary ? "layout.json" : UltraWide ? "layout-ultrawide.json" : "layout-stationary.json");
+
+    /// <summary>The glasses are in their UltraWide mode: stationary screens are kept in a file of their own.</summary>
+    public static bool UltraWide { get; set; }
 
     public static Workspace? Load(bool stationary = false)
     {

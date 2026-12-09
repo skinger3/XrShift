@@ -49,7 +49,7 @@ internal sealed class MonitorCapture : IDisposable
         _limit = perSecond;
         try
         {
-            if (Windows.Foundation.Metadata.ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "MinUpdateInterval"))
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100) && Windows.Foundation.Metadata.ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "MinUpdateInterval"))
                 _session.MinUpdateInterval = TimeSpan.FromMilliseconds(1000.0 / perSecond - 1);
         }
         catch (Exception)
@@ -103,7 +103,7 @@ internal sealed class MonitorCapture : IDisposable
         // card that drives the laptop's own screen chokes on that. (Windows 11 24H2 and later.)
         try
         {
-            if (Windows.Foundation.Metadata.ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "MinUpdateInterval"))
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100) && Windows.Foundation.Metadata.ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "MinUpdateInterval"))
                 _session.MinUpdateInterval = TimeSpan.FromMilliseconds(1000.0 / MaxCopiesPerSecond - 1);
         }
         catch (Exception)
@@ -113,9 +113,12 @@ internal sealed class MonitorCapture : IDisposable
 
         try
         {
-            RequestBorderless();
-            _session.IsBorderRequired = false;
-            Borderless = true;
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
+            {
+                RequestBorderless();
+                _session.IsBorderRequired = false;
+                Borderless = true;
+            }
         }
         catch (Exception)
         {
@@ -138,7 +141,8 @@ internal sealed class MonitorCapture : IDisposable
         s_asked = true;
         try
         {
-            GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless).AsTask().Wait(2000);
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
+                GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless).AsTask().Wait(2000);
         }
         catch (Exception)
         {
