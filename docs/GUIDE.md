@@ -9,6 +9,16 @@ There are two places to set a screen's size and distance, and they do different 
 - **XrShift's Screens page** sets the size and distance of each of *your* screens (the laptop screen, extra monitors, pinned windows). Size is in inches, distance in feet with meters beside it. All the sizes in this guide are these.
 - **Your glasses' own menu** (double-click the glasses' button, then **Spatial Screen**) sets the size and distance of the one big picture the glasses show. On the One Pro it starts at **171 inches at 4 m**, which fills the whole view. Distance goes from 1 to 10 m. In Stationary mode XrShift lays your screens out on that picture, so making it bigger or smaller there makes all of them bigger or smaller together. If you change it, copy the two numbers to XrShift's **Stationary options** (Size and Distance) so that looking and pointing line up with what you see.
 
+## Plugging in: which port, and why 60 or 120 Hz
+
+XrShift's **Home** page shows how your glasses are connected, under **Your glasses now**:
+
+- **Which graphics chip the USB-C port is wired to.** Many laptops have two: a strong one (NVIDIA or AMD) and a built-in one (Intel). One USB-C port goes to each. The glasses work on both, but on the built-in chip every picture has to be copied across, which costs smoothness and delay. XrShift says "Right port" or "Slower port". On many gaming laptops the right one is the port **without** the Thunderbolt mark.
+- **The picture and its refresh rate.** The glasses set what they offer: **120 Hz** for their normal 16:9 picture, **60 Hz** in UltraWide and 3D. That's the glasses, not the port or XrShift. If Windows leaves them below what they offer, XrShift switches them up when it starts (never changing the size, so UltraWide stays UltraWide).
+- **Your screens update as often as the glasses refresh:** 120 times a second at 120 Hz, so scrolling, video and the mouse look smooth. To spare the graphics card, a screen can be set to 60 Hz with the Hz button on the Screen tab.
+
+So if things feel less smooth than your laptop's own screen: check that it says "Right port", and use the glasses' normal 16:9 picture rather than UltraWide when smoothness matters most (games, fast scrolling).
+
 ## The one idea that explains everything: angle, not inches
 
 Your glasses always show the same picture: 1920 x 1080 pixels spread across about 50 degrees in front of you. A screen in XrShift looks sharp or soft depending on **how much of that view it fills**, not on its size in inches.
@@ -62,7 +72,7 @@ The presets along the bottom (Row, Curve, 2 rows, Focus, Cinema, Room) lay out e
 ## Setting up for games
 
 1. **Plug into the right USB-C port.** On laptops with two graphics chips, one USB-C port is wired to the dedicated graphics card (NVIDIA or AMD) and another to the built-in Intel one. Use the dedicated card's port. On many gaming laptops that's the port **without** the Thunderbolt mark; your laptop's manual says which. The wrong port makes Windows copy every frame between the two chips.
-2. **Fast games: Plain screen.** Press **Ctrl+Alt+G**. The glasses become an ordinary monitor with nothing in between, so there's no extra delay.
+2. **Fast games and widescreen games: Plain screen.** Start the game on the glasses' display (or move it there with **Win+Shift+arrow**). When it goes full screen, XrShift steps aside by itself and the glasses show it exactly as they do without XrShift, UltraWide included. Your screens come back when the game closes. You can also press **Ctrl+Alt+G**. To turn the automatic switch off, use **Games > Automatic**.
 3. **Relaxed games on a floating screen:** pin the game's window (Screens > Pin a window) or show it on an extra monitor set to **120 Hz** (the 60/120 Hz button on the Screens page). Make it 100 to 120 inches at 10 feet.
 4. **Cap the game's frame rate at 60 to 90.** If the game takes the whole graphics card, your screens stutter. XrShift tells you when this happens. A cap in the game's settings (or in the NVIDIA app) fixes it.
 5. **Play with a controller.** Press **View and Menu together** to open XrShift's quick menu in the glasses: the d-pad moves along it, A picks, B closes. You can recentre, hide everything or switch profiles without touching the keyboard.
@@ -88,9 +98,10 @@ Double-click the button on the glasses to open their menu; **+** and **-** move,
 | Glasses setting | With XrShift |
 |---|---|
 | **Mode button** (single click: Follow or Anchor) | **Anchor** is XrShift's Stationary: steadiest, best for work. **Follow** for games, films and moving around. XrShift notices the change by itself and keeps separate screens for each |
-| Spatial Screen > **Stabilizer** | **On in Anchor** (Stationary): the picture becomes rock-steady and XrShift's screens sit on it. **Off in Follow**: XrShift steadies Follow itself (Anti-shake), and the two together make screens lag and drift back |
-| Spatial Screen > **UltraWide** (16:18, 21:9, 32:9) | **32:9** in Stationary gives room for two full screens side by side. XrShift notices it, draws the whole 3840 x 1080 picture, and keeps a layout of its own for it. 21:9 and 16:18 work too. Windows must be on **Extend**, or UltraWide shows nothing new |
-| Spatial Screen > **Screen Size** and **Screen Distance** | Any size you like (One Pro starts at 171 in at 4 m): in Stationary all your screens grow or shrink with it. Copy the two numbers to XrShift's Stationary options so looking and pointing line up |
+| Spatial Screen > **Stabilizer** | The glasses turn it on by themselves in Anchor (Stationary), and it only works there: the picture is rock-steady and XrShift's screens sit on it. Follow has XrShift's own **Anti-shake** instead (Screens > Follow options) |
+| Spatial Screen > **UltraWide** (16:18, 21:9, 32:9) | **32:9** in Stationary gives room for two full screens side by side. XrShift notices it, draws the whole 3840 x 1080 picture, and keeps a layout of its own for it. 21:9 and 16:18 work too, each with its own layout. Screens keep the same size in every shape, just as Windows' own desktop does. Windows must be on **Extend**, or UltraWide shows nothing new |
+| Spatial Screen > **Screen Size** and **Screen Distance** | Any size you like (One Pro starts at 171 in at 4 m): in Stationary all your screens grow or shrink with the picture. XrShift's own Size and Distance under Stationary options don't resize anything; copy the glasses' two numbers there only so looking and pointing land where you see. To resize one screen, drag its corner or use Size on the Screen tab |
+| Text looks bigger with XrShift than on the glasses' own desktop | That screen runs at a Windows scale above 100% (the Screen tab shows it, e.g. "Windows 125%"). Lower it in Windows Settings > Display, or use an extra monitor, which runs at 100% |
 | Spatial Screen > **Screen Leveling** | Use it if the held picture looks tilted in Anchor mode |
 | Spatial Screen > **Spatial Anchor** (with the Eye camera) | Fine either way; with it, the picture also stays put when you lean or walk |
 | Spatial Screen > **3D Mode** | For 3D films and games. XrShift draws a picture per eye (Settings > 3D when wide) |
@@ -138,4 +149,4 @@ Double-click the button on the glasses to open their menu; **+** and **-** move,
 
 **Controller:** View + Menu together opens the quick menu.
 
-**Hands** (Stationary mode, with the Eye camera): point and pinch to click, thumb up for the quick menu, an open palm to recentre, and a fist to hide everything.
+**Hands** (Stationary mode, with the Eye camera): point and pinch to click, thumb up for the quick menu, an open palm held still to recentre, and a fist held for a second to hide everything. While screens are hidden the glasses say so, and an open palm, another fist, Ctrl+Alt+B or "Shift, show" brings them back. In XR Home your hand is busy pointing, so a palm or fist there does nothing, and leaving XR Home always brings your screens back.

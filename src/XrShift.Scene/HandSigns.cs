@@ -12,10 +12,10 @@ public enum HandSign { None, Palm, TwoPalms, ThumbUp, Fist }
 /// </summary>
 public sealed class HandSigns
 {
-    public double PalmSeconds { get; init; } = 0.8;
+    public double PalmSeconds { get; init; } = 1.2;
     public double TwoPalmsSeconds { get; init; } = 0.5;
     public double ThumbSeconds { get; init; } = 0.5;
-    public double FistSeconds { get; init; } = 0.6;
+    public double FistSeconds { get; init; } = 1.0;
     /// <summary>How far an open palm may drift (picture widths) while it is held still.</summary>
     public float StillLimit { get; init; } = 0.03f;
     /// <summary>Seconds after a sign before another can count.</summary>

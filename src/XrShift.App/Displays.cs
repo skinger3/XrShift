@@ -19,6 +19,12 @@ internal sealed record DisplayInfo(string Id, string DeviceName, string[] Monito
     /// <summary>The glasses show the same picture as another monitor (Windows "Duplicate"), not their own.</summary>
     public bool Mirrored => MonitorNames.Length > 1;
 
+    /// <summary>
+    /// Windows' scale for this monitor (Settings > Display > Scale), in percent. Above 100%, its text and buttons
+    /// look bigger in the glasses than on the glasses' own desktop, which Windows usually runs at 100%.
+    /// </summary>
+    public int ScalePercent => Displays.ScaleOf(Bounds);
+
     public override string ToString() =>
         $"{DeviceName}  {Bounds.Width}x{Bounds.Height} at {Bounds.X},{Bounds.Y}  {RefreshHz:F0} Hz  " +
         $"{(MonitorNames.Length > 0 ? string.Join(" + ", MonitorNames) : "unnamed")}{(Primary ? "  (primary)" : "")}";
@@ -79,6 +85,29 @@ internal static class Displays
         }
         return map;
     }
+
+    /// <summary>Windows' scale for the monitor at these bounds, in percent (100 when it cannot be read).</summary>
+    public static int ScaleOf(System.Drawing.Rectangle bounds)
+    {
+        try
+        {
+            IntPtr monitor = MonitorFromPoint(new PointStruct { X = bounds.Left + bounds.Width / 2, Y = bounds.Top + bounds.Height / 2 }, 2);
+            return monitor != IntPtr.Zero && GetDpiForMonitor(monitor, 0, out uint dpi, out _) == 0 ? (int)Math.Round(dpi * 100 / 96.0) : 100;
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return 100;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PointStruct { public int X, Y; }
+
+    [DllImport("user32.dll")]
+    static extern IntPtr MonitorFromPoint(PointStruct point, uint flags);
+
+    [DllImport("shcore.dll")]
+    static extern int GetDpiForMonitor(IntPtr monitor, int kind, out uint dpiX, out uint dpiY);
 
     [DllImport("user32.dll")]
     static extern int GetDisplayConfigBufferSizes(uint flags, out uint pathCount, out uint modeCount);

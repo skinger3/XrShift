@@ -174,7 +174,13 @@ internal static class Program
     {
         List<DisplayInfo> displays = Displays.List();
         for (int i = 0; i < displays.Count; i++)
+        {
             Console.WriteLine($"{i}: {displays[i]}{(displays[i].IsGlasses ? "  <- glasses" : "")}");
+            // What it can do: each size of 1920 wide or more, with its refresh rates (read only).
+            IEnumerable<string> sizes = DisplayModes.Available(displays[i].DeviceName).Where(m => m.Width >= 1920)
+                .GroupBy(m => (m.Width, m.Height)).Select(g => $"{g.Key.Width}x{g.Key.Height} at {string.Join("/", g.Select(m => m.Hz).Distinct())} Hz");
+            Console.WriteLine($"     offers {string.Join(";  ", sizes)}");
+        }
         Console.WriteLine("Drawn by:");
         foreach ((string adapter, string luid, List<string> monitors) in Renderer.AdaptersAndMonitors())
             Console.WriteLine($"  {adapter} ({luid}): {(monitors.Count > 0 ? string.Join(", ", monitors) : "no monitors")}");
@@ -233,7 +239,7 @@ internal static class Program
         if (canvas)
         {
             int w = args.Contains("--wide") ? 3840 : 1920;
-            optics = DisplayOptics.HeldCanvas(w, 1080, view.HeldFovFor(w / 1080f));
+            optics = CanvasLayout.Held(w, 1080);
             CanvasPreset preset = Enum.TryParse(Option(args, "--preset"), true, out CanvasPreset p) ? p : w > 1920 ? CanvasPreset.Two : CanvasPreset.One;
             layout = CanvasLayout.Arrange(layout, preset, _ => (1920, 1080), optics);
         }
@@ -328,10 +334,11 @@ internal static class Program
         int canvasWidth = wide ? 3840 : 1920;
         if (stationary)
             layout = CanvasLayout.Arrange(layout, wide ? CanvasPreset.Two : CanvasPreset.One, _ => (1920, 1080),
-                DisplayOptics.HeldCanvas(canvasWidth, 1080, view.HeldFovFor(canvasWidth / 1080f)));
+                CanvasLayout.Held(canvasWidth, 1080));
 
         using var settings = new SettingsWindow(layout, view, sources, "Ctrl+Alt+0") { HideOnClose = false };
         settings.SetCanvas(canvasWidth, 1080);
+        if (Displays.List().FirstOrDefault(d => d.IsGlasses) is { } glasses) settings.SetGlassesLink(GlassesLink.Of(glasses)); // read only
         settings.SetProfiles(workspace.Profiles.Select(p => p.Name).ToList(), workspace.Active);
         Rectangle home = (sources.FirstOrDefault(d => d.Primary) ?? sources[0]).Bounds;
         settings.Location = new Point(home.Left + 40, home.Top + 40);

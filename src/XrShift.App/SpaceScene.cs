@@ -157,6 +157,9 @@ internal sealed class SpaceScene : IDisposable
                 status, headLocked: true);
     }
 
+    /// <summary>How often the glasses refresh: each screen's picture is copied that often (see Apply).</summary>
+    public int GlassesHz { get; set; } = 60;
+
     public bool OverlayVisible
     {
         get => _status.Visible;
@@ -376,10 +379,11 @@ internal sealed class SpaceScene : IDisposable
             }
         }
 
-        // A screen set to 120 Hz for playing gets its picture twice as often as one for reading.
+        // Every screen's picture comes as often as the glasses refresh (120 a second at 120 Hz), so scrolling,
+        // video and the mouse move as smoothly as the glasses can show; one set to 60 Hz spares the graphics card.
         foreach ((string source, ScreenSpec spec) in wanted)
         {
-            if (_captures.TryGetValue(source, out MonitorCapture? running)) running.LimitTo(spec.RefreshHz >= 100 ? 120 : 60);
+            if (_captures.TryGetValue(source, out MonitorCapture? running)) running.LimitTo(spec.RefreshHz == 60 ? 60 : Math.Max(60, GlassesHz));
         }
 
         // Screens.

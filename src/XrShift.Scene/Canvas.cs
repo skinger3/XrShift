@@ -40,6 +40,41 @@ public static class CanvasLayout
         public bool Contains(Vector2 p) => p.X >= Left && p.X <= Right && p.Y >= Bottom && p.Y <= Top;
     }
 
+    /// <summary>
+    /// How XrShift draws the held picture: always with the One Pro's own pixel size (its default 171 inches at 4 m
+    /// over 1920 pixels), whatever the picture's shape (16:9, 21:9, 32:9, 16:18). So screens, bars and messages
+    /// keep the same size on the picture whatever the glasses' menu says; that menu only changes how big the whole
+    /// picture looks, as it does for Windows' own desktop. Its numbers only line up looking and pointing (see Gaze).
+    /// </summary>
+    public static readonly float NominalFocal = 960f / (171f * 0.0254f * 16f / MathF.Sqrt(337f) / 8f);
+
+    /// <summary>The held picture as XrShift draws it, for a picture of this many pixels.</summary>
+    public static DisplayOptics Held(int width, int height) =>
+        DisplayOptics.HeldCanvas(width, height, 2f * MathF.Atan(width / 2f / NominalFocal) / DegToRad);
+
+    /// <summary>
+    /// Where you look, on the picture as XrShift draws it. 'gain' is how much bigger a pixel of the picture is
+    /// than XrShift's own (1 with the glasses' menu at its default); a gaze 10 degrees right then lands on the
+    /// pixel you really see there. Roll is kept.
+    /// </summary>
+    public static Quaternion Gaze(Quaternion look, float gain)
+    {
+        if (MathF.Abs(gain - 1f) < 1e-3f) return look;
+        Vector3 ahead = Vector3.Transform(-Vector3.UnitZ, look);
+        Vector3 to = Gaze(ahead, gain);
+        Vector3 axis = Vector3.Cross(ahead, to);
+        if (axis.LengthSquared() < 1e-12f) return look;
+        return Quaternion.Normalize(new Quaternion(axis, 1f + Vector3.Dot(ahead, to))) * look;
+    }
+
+    /// <summary>The same for a direction.</summary>
+    public static Vector3 Gaze(Vector3 direction, float gain)
+    {
+        if (MathF.Abs(gain - 1f) < 1e-3f || direction.Z > -0.05f) return direction;
+        float along = -direction.Z;
+        return Vector3.Normalize(new Vector3(direction.X / along * gain, direction.Y / along * gain, -1f));
+    }
+
     /// <summary>Where a direction meets the held picture, in pixels from its middle (X right, Y up).</summary>
     public static Vector2 PixelOf(float yawDeg, float pitchDeg, DisplayOptics canvas)
     {

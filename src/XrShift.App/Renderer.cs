@@ -152,6 +152,23 @@ internal sealed class Renderer : IDisposable
     /// menus, messages) should still be where you look. This is where you look on that picture; null in Follow.
     /// </summary>
     public Quaternion? LockedLook { get; set; }
+
+    /// <summary>A shift of the whole picture (after projection) to the spot on the held picture where 'look' points.</summary>
+    static Matrix4x4 SlideTo(Quaternion look, DisplayOptics optics)
+    {
+        Vector3 ahead = Vector3.Transform(-Vector3.UnitZ, look);
+        if (ahead.Z > -0.05f) return Matrix4x4.Identity;
+        // What is fixed to your view fills about the glasses' own view (1920 x 1080 of the picture); it slides only
+        // as far as keeps it whole on the picture: along a 32:9 picture, not at all on a 16:9 one.
+        float f = optics.FocalPixels;
+        float roomX = MathF.Max(0f, (optics.Width - 1920f) / 2f), roomY = MathF.Max(0f, (optics.Height - 1080f) / 2f);
+        float x = Math.Clamp(f * ahead.X / -ahead.Z, -roomX, roomX) * 2f / optics.Width;
+        float y = Math.Clamp(f * ahead.Y / -ahead.Z, -roomY, roomY) * 2f / optics.Height;
+        Matrix4x4 slide = Matrix4x4.Identity;
+        slide.M41 = x; // clip x += w * x: the same shift in screen space for every depth
+        slide.M42 = y;
+        return slide;
+    }
     /// <summary>The frame is wide enough to hold a picture per eye (3840x1080).</summary>
     public bool CanStereo => Width >= Height * 3;
     const float HalfEyeDistance = 0.0315f;
@@ -440,6 +457,9 @@ internal sealed class Renderer : IDisposable
 
         bool stereo = Stereo && CanStereo;
         int eyes = stereo ? 2 : 1;
+        // On the flat picture the glasses hold still (stationary), things fixed to your view slide flat across it
+        // to where you look, the way a pointer moves on a monitor. Turned in 3D instead, they would be drawn
+        // slanted and stretched whenever you look to the side.
         float frameWidth = Width / (float)eyes;
         // Keep the picture's shape: fit the display's aspect inside the frame (inside each half, in 3D).
         float scale = MathF.Min(frameWidth / optics.Width, Height / (float)optics.Height);
@@ -452,7 +472,9 @@ internal sealed class Renderer : IDisposable
             // The left eye sits half an eye distance to the left: the world moves right for it.
             Matrix4x4 shift = stereo ? Matrix4x4.CreateTranslation(eye == 0 ? HalfEyeDistance : -HalfEyeDistance, 0, 0) : Matrix4x4.Identity;
             Matrix4x4 viewProjection = Camera.View(head) * shift * projection;
-            Matrix4x4 lockedProjection = LockedLook is { } look ? Matrix4x4.CreateFromQuaternion(look) * viewProjection : shift * projection;
+            Matrix4x4 lockedProjection = LockedLook is not { } look ? shift * projection
+                : optics.Canvas ? shift * projection * SlideTo(look, optics)
+                : Matrix4x4.CreateFromQuaternion(look) * viewProjection;
 
             foreach (SceneItem item in _items)
             {

@@ -17,7 +17,7 @@ internal sealed class CanvasView : Control
 
     IReadOnlyList<SpatialScreen> _screens = [];
     string? _selected;
-    DisplayOptics _canvas = DisplayOptics.HeldCanvas(1920, 1080, 50.7f);
+    DisplayOptics _canvas = CanvasLayout.Held(1920, 1080);
     float _glassesInches = 171f;
 
     // Dragging: which screen, moving or resizing, and where it was when the drag began.

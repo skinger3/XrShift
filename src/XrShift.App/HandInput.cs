@@ -51,6 +51,10 @@ internal sealed class HandInput : IDisposable
     Thread? _listener;
     Process? _helper;
     volatile HandFrame? _latest;
+    // Finger mix-ups of a picture or two (index and little finger swapped in a dim room) are held back.
+    readonly XrShift.Scene.HandGlitches _glitches = new();
+    /// <summary>Finger mix-ups held back so far.</summary>
+    public int GlitchesHeld => _glitches.Held;
     volatile bool _running;
     string _lastError = "";
 
@@ -196,8 +200,10 @@ internal sealed class HandInput : IDisposable
                     Interlocked.Increment(ref _previewCount);
                     continue;
                 }
-                if (Parse(data, Now, out double lum, out double sd) is { } frame)
+                if (Parse(data, Now, out double lum, out double sd) is { } parsed)
                 {
+                    IReadOnlyList<Vector3[]> kept = _glitches.Step(parsed.Hands.Select(h => h.Points).ToList(), parsed.At);
+                    HandFrame frame = parsed with { Hands = parsed.Hands.Select((h, i) => h with { Points = kept[i] }).ToList() };
                     _latest = frame;
                     heard = true;
                     messages++;

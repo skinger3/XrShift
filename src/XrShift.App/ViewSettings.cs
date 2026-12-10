@@ -77,6 +77,13 @@ internal sealed record ViewSettings
     /// 0 is off. The glasses' own Stabilizer does this in their Anchor mode; this is XrShift's for Follow.
     /// </summary>
     public float SteadyDeg { get; init; } = 0.4f;
+    /// <summary>A game or video that goes full screen on the glasses gets them to itself (Plain screen) until it closes.</summary>
+    public bool AutoPlain { get; init; } = true;
+    /// <summary>
+    /// Stationary: how much bigger a pixel of the glasses' held picture looks than XrShift draws it, from the size
+    /// and distance in the glasses' menu (1 at their default). Only lines up looking and pointing with the picture.
+    /// </summary>
+    public float CanvasGain => (960f / XrShift.Scene.CanvasLayout.NominalFocal) / MathF.Tan(HeldFovDeg * MathF.PI / 360f);
     public static readonly (string Name, float Degrees)[] SteadyLevels = [("Off", 0f), ("Light", 0.2f), ("Medium", 0.4f), ("Strong", 0.8f)];
     /// <summary>Arrows at the edges of the view point the way to screens that are out of sight.</summary>
     public bool EdgeArrows { get; init; } = true;
@@ -148,14 +155,14 @@ internal sealed record ViewSettings
     }
 
     public string ToText() => string.Create(CultureInfo.InvariantCulture,
-        $"delay={DelayMs:F1};fov={FovDeg:F2};level={LevelDeg:F2};roll={RollDeg:F2};ruler={(Ruler ? 1 : 0)};look={(LookPointer ? (LookFollow ? 2 : 1) : 0)};focus={(LookFocus ? 1 : 0)};zoom={Zoom:F2};dim={(Dim ? 1 : 0)};drift={(Follow ? 1 : 0)};break={BreakMinutes};hands={(Hands ? 1 : 0)};gin={GlassesInches:F0};gm={GlassesMeters:F1};arrows={(EdgeArrows ? 1 : 0)};easy={EasyReading:F2};peek={(PeekDown ? 1 : 0)};aim={(HandAim ? 1 : 0)};camfov={CameraFovDeg:F1};camflip={(CameraFlipped ? 1 : 0)};lookclick={(LookClick ? 1 : 0)};bar={(ScreenControls ? 1 : 0)};lock={(LockScreens ? 1 : 0)};light={HandLight};vrsteady={(VrSteady ? 1 : 0)};hud={(Hud ? 1 : 0)};voice={(Voice ? 1 : 0)};pad={(Gamepad ? 1 : 0)};tour={(TourDone ? 1 : 0)};wide3d={(Wide3D ? 1 : 0)};reach={HandReach:F2};hudparts={HudParts};replies={(VoiceReplies ? 1 : 0)};steady={SteadyDeg:F2}");
+        $"delay={DelayMs:F1};fov={FovDeg:F2};level={LevelDeg:F2};roll={RollDeg:F2};ruler={(Ruler ? 1 : 0)};look={(LookPointer ? (LookFollow ? 2 : 1) : 0)};focus={(LookFocus ? 1 : 0)};zoom={Zoom:F2};dim={(Dim ? 1 : 0)};drift={(Follow ? 1 : 0)};break={BreakMinutes};hands={(Hands ? 1 : 0)};gin={GlassesInches:F0};gm={GlassesMeters:F1};arrows={(EdgeArrows ? 1 : 0)};easy={EasyReading:F2};peek={(PeekDown ? 1 : 0)};aim={(HandAim ? 1 : 0)};camfov={CameraFovDeg:F1};camflip={(CameraFlipped ? 1 : 0)};lookclick={(LookClick ? 1 : 0)};bar={(ScreenControls ? 1 : 0)};lock={(LockScreens ? 1 : 0)};light={HandLight};vrsteady={(VrSteady ? 1 : 0)};hud={(Hud ? 1 : 0)};voice={(Voice ? 1 : 0)};pad={(Gamepad ? 1 : 0)};tour={(TourDone ? 1 : 0)};wide3d={(Wide3D ? 1 : 0)};reach={HandReach:F2};hudparts={HudParts};replies={(VoiceReplies ? 1 : 0)};steady={SteadyDeg:F2};autoplain={(AutoPlain ? 1 : 0)}");
 
     /// <summary>Reads the saved text. Settings added in later versions may be missing; the two original ones may not.</summary>
     public static bool TryParse(string text, out ViewSettings settings)
     {
         settings = Default;
         float? delay = null, fov = null;
-        float level = 0, roll = 0, ruler = 0, look = 0, focus = 0, zoom = 1, dimmed = 0, drift = 0, rest = 0, hands = 0, held = 0, gin = 0, gm = 0, arrows = 1, easy = 0, peek = 0, aim = 1, camfov = 70, camflip = 0, lookclick = 0, bar = 1, locked = 0, light = 1, vrsteady = 1, hud = 0, voice = 0, pad = 1, tour = 0, wide3d = 1, reach = 1.6f, hudparts = App.HudParts.All, replies = 1, steady = 0.4f;
+        float level = 0, roll = 0, ruler = 0, look = 0, focus = 0, zoom = 1, dimmed = 0, drift = 0, rest = 0, hands = 0, held = 0, gin = 0, gm = 0, arrows = 1, easy = 0, peek = 0, aim = 1, camfov = 70, camflip = 0, lookclick = 0, bar = 1, locked = 0, light = 1, vrsteady = 1, hud = 0, voice = 0, pad = 1, tour = 0, wide3d = 1, reach = 1.6f, hudparts = App.HudParts.All, replies = 1, steady = 0.4f, autoplain = 1;
         foreach (string part in text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             string[] kv = part.Split('=');
@@ -187,6 +194,7 @@ internal sealed record ViewSettings
                 case "hudparts": hudparts = value; break;
                 case "replies": replies = value; break;
                 case "steady": steady = value; break;
+                case "autoplain": autoplain = value; break;
                 case "camflip": camflip = value; break;
                 case "lookclick": lookclick = value; break;
                 case "bar": bar = value; break;
@@ -232,6 +240,7 @@ internal sealed record ViewSettings
             HudParts = (int)hudparts & App.HudParts.All,
             VoiceReplies = replies != 0,
             SteadyDeg = Math.Clamp(steady, 0f, 1.5f),
+            AutoPlain = autoplain > 0.5f,
             CameraFlipped = camflip != 0,
             LookClick = lookclick != 0,
             ScreenControls = bar != 0,
@@ -252,12 +261,15 @@ internal sealed record ViewSettings
 internal static class LayoutStore
 {
     // Follow mode keeps the original file; stationary mode (the glasses holding their picture still) has its own,
-    // and so does the glasses' UltraWide mode (a 32:9 picture held still), where two screens fit side by side.
+    // and so does each other shape of the held picture: UltraWide 32:9 (two screens side by side), 21:9, 16:18.
     static string FilePath(bool stationary) => Path.Combine(TrackingConfig.Folder,
-        !stationary ? "layout.json" : UltraWide ? "layout-ultrawide.json" : "layout-stationary.json");
+        !stationary ? "layout.json" : Shape.Length == 0 ? "layout-stationary.json" : $"layout-{Shape}.json");
 
-    /// <summary>The glasses are in their UltraWide mode: stationary screens are kept in a file of their own.</summary>
-    public static bool UltraWide { get; set; }
+    /// <summary>The shape of the glasses' held picture, for stationary screens: "" for 16:9, "ultrawide" for 32:9, else WxH.</summary>
+    public static string Shape { get; set; } = "";
+
+    public static string ShapeOf(int width, int height) =>
+        width == 1920 && height == 1080 ? "" : width >= height * 3 ? "ultrawide" : string.Create(CultureInfo.InvariantCulture, $"{width}x{height}");
 
     public static Workspace? Load(bool stationary = false)
     {

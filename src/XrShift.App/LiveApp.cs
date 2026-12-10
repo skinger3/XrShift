@@ -380,10 +380,26 @@ internal static class LiveApp
         if (target is { IsGlasses: true }) s_heldOffDesktop = false;
 
         Rectangle area;
+        GlassesLink? glassesLink = null;
         if (fullScreen)
         {
             area = target!.Bounds;
             Log.Line($"Showing on {target}");
+            if (target.IsGlasses && !direct && GlassesLink.Of(target) is { } link0)
+            {
+                // Windows sometimes leaves the glasses below the most they offer at this size (60 Hz where they do
+                // 120): put them at their best, without touching the size (UltraWide stays UltraWide).
+                if (link0.BelowBest && !args.Contains("--keep-modes"))
+                {
+                    var best = new DisplayModes.Mode(link0.Now.Width, link0.Now.Height, link0.BestHzHere);
+                    Log.Line(DisplayModes.TrySet(target.DeviceName, best, out string why)
+                        ? $"The glasses were at {link0.Now.Hz} Hz; switched them to {best.Hz} Hz, the most they offer at this size."
+                        : $"Could not switch the glasses to {best.Hz} Hz ({why}).");
+                    target = Displays.List().FirstOrDefault(d => d.Id == target.Id) ?? target;
+                }
+                glassesLink = GlassesLink.Of(target) ?? link0;
+                Log.Line(glassesLink.ToString());
+            }
             if (target.IsGlasses && target.Mirrored)
                 Log.Line("The glasses are duplicating another screen. It works, but Win+P -> Extend gives them their own 1920x1080.");
         }
@@ -423,7 +439,7 @@ internal static class LiveApp
         DisplayOptics CanvasOf(ViewSettings v, bool wide)
         {
             int w = outW >= outH * 3 && !wide ? outW / 2 : outW; // the glasses' 3D mode: a picture per eye
-            return DisplayOptics.HeldCanvas(w, outH, v.HeldFovFor(w / (float)outH));
+            return CanvasLayout.Held(w, outH); // drawn at a fixed pixel size: the glasses' menu sizes the whole picture
         }
         DisplayOptics OpticsFor(ViewSettings v) => stationary ? CanvasOf(v, ultraWide) : OpticsOf(v);
         IReadOnlyList<DisplayInfo> AutoAddable() =>
@@ -539,6 +555,9 @@ internal static class LiveApp
 
         // ---- settings window and tray ------------------------------------------------------------
         using var settings = new SettingsWindow(layout, view, sources, recentreKey);
+        settings.SetGlassesLink(glassesLink);
+        // Every screen's picture is copied as often as the glasses refresh (unless set to 60 Hz to spare the card).
+        scene.GlassesHz = (int)Math.Round(shownOn.RefreshHz);
         void ShowProfiles() => settings.SetProfiles(workspace.Profiles.Select(p => p.Name).ToList(), workspace.Active);
         ShowProfiles();
         IntPtr inFront = IntPtr.Zero; // the program that had the keyboard before the settings window took it
@@ -632,14 +651,7 @@ internal static class LiveApp
         settings.ProfileRemoveRequested += () => UseWorkspace(workspace.RemoveCurrent());
         settings.ViewChanged += changed =>
         {
-            if (stationary && (changed.GlassesInches != view.GlassesInches || changed.GlassesMeters != view.GlassesMeters))
-            {
-                // The glasses' own size or distance: every screen keeps its place on the held picture, which is what you see.
-                DisplayOptics before = OpticsFor(view);
-                view = changed;
-                layout = CanvasLayout.Rescaled(layout, before, OpticsFor(view));
-                workspace = workspace.WithLayout(layout);
-            }
+            // The glasses' own size and distance only line up looking and pointing (CanvasGain): nothing moves.
             view = changed;
             Touch(showOverlay: true);
         };
@@ -792,6 +804,14 @@ internal static class LiveApp
             }
             else
             {
+                if (fullScreen && !direct && Displays.List().FirstOrDefault(d => d.Id == targetId) is { } g && g.Bounds.Size != area.Size)
+                {
+                    // The game left the glasses at another size: start the scene again at that size.
+                    Log.Line($"Game mode off; the glasses are now {g.Bounds.Width}x{g.Bounds.Height}, so the scene starts again.");
+                    s_unplugged = true;
+                    window.Close();
+                    return;
+                }
                 window.Show();
                 if (fullScreen && window.Bounds != area) window.Bounds = area;
                 lock (gate) recenter = true;
@@ -801,11 +821,43 @@ internal static class LiveApp
             settings.SetGameMode(on);
             Log.Line(on ? "Game mode on: the glasses show their own desktop." : "Game mode off.");
         }
+        IntPtr autoPlain = IntPtr.Zero;
         settings.GameModeChanged += on =>
         {
             if (!on && vrMode) SetVrMode(false);
             else SetGameMode(on);
+            if (!on) autoPlain = IntPtr.Zero;
         };
+
+        // A game or video that goes full screen on the glasses gets them to itself (Plain screen), so it looks
+        // exactly as it does without XrShift (UltraWide included); when it closes or is minimised, the screens
+        // come back. A program put full screen on the glasses by hand (Win+Shift+arrow) counts too.
+        double autoPlainGoneAt = -1;
+        var plainTimer = new System.Windows.Forms.Timer(parts) { Interval = 700 };
+        plainTimer.Tick += (_, _) =>
+        {
+            if (!fullScreen || direct || vrMode) return;
+            if (autoPlain == IntPtr.Zero)
+            {
+                if (gameMode || !view.AutoPlain) return;
+                IntPtr w = FullScreenWatch.Covering(area);
+                if (w == IntPtr.Zero) return;
+                autoPlain = w;
+                autoPlainGoneAt = -1;
+                Log.Line("A program went full screen on the glasses: Plain screen until it closes.");
+                SetGameMode(true);
+                return;
+            }
+            if (!gameMode) { autoPlain = IntPtr.Zero; return; } // turned off by hand
+            if (FullScreenWatch.Covers(autoPlain, area)) { autoPlainGoneAt = -1; return; }
+            double t = clock.Elapsed.TotalSeconds;
+            if (autoPlainGoneAt < 0) { autoPlainGoneAt = t; return; }
+            if (t - autoPlainGoneAt < 2) return;
+            autoPlain = IntPtr.Zero;
+            Log.Line("The full-screen program closed: screens back.");
+            SetGameMode(false);
+        };
+        plainTimer.Start();
 
         // VR mode: plain screen, plus the glasses as a SteamVR headset (rotation only, seated).
         void SetVrMode(bool on)
@@ -1448,7 +1500,8 @@ internal static class LiveApp
         {
             Quaternion trim = Quaternion.CreateFromYawPitchRoll(0, -view.LevelDeg * DegToRad, view.RollDeg * DegToRad);
             Quaternion drift = stationary ? Quaternion.Identity : Quaternion.CreateFromAxisAngle(Vector3.UnitY, -shared.FollowYaw);
-            return drift * tracker.GetPose().Orientation * trim;
+            Quaternion look = drift * tracker.GetPose().Orientation * trim;
+            return stationary ? CanvasLayout.Gaze(look, view.CanvasGain) : look;
         }
         // Where a ray from 'origin' is as far from the eyes as 'distance': the direction from the eyes to that spot.
         static Vector3? EyeDirectionAt(Vector3 origin, Vector3 direction, float distance)
@@ -1846,9 +1899,7 @@ internal static class LiveApp
         // Where the wearer looks, in the layout's own directions: in follow mode the screens may have drifted after them.
         (float Yaw, float Pitch) GazeDirection()
         {
-            Quaternion trim = Quaternion.CreateFromYawPitchRoll(0, -view.LevelDeg * DegToRad, view.RollDeg * DegToRad);
-            Quaternion drift = stationary ? Quaternion.Identity : Quaternion.CreateFromAxisAngle(Vector3.UnitY, -shared.FollowYaw);
-            Vector3 g = Vector3.Normalize(Vector3.Transform(-Vector3.UnitZ, drift * tracker.GetPose().Orientation * trim));
+            Vector3 g = Vector3.Normalize(Vector3.Transform(-Vector3.UnitZ, HeadToRoom()));
             return (MathF.Atan2(-g.X, -g.Z) / DegToRad, MathF.Asin(Math.Clamp(g.Y, -1f, 1f)) / DegToRad);
         }
         // Ctrl+Alt+W: the window you are working in becomes a screen where you are looking (or moves there).
@@ -1961,7 +2012,9 @@ internal static class LiveApp
             Layout leaving = layout;
             string leavingProfile = workspace.Current.Name;
             stationary = toStationary;
-            LayoutStore.UltraWide = stationary && ultraWide; // UltraWide keeps a set of screens of its own
+            DisplayOptics shape = CanvasOf(view, ultraWide);
+            LayoutStore.Shape = stationary ? LayoutStore.ShapeOf(shape.Width, shape.Height) : ""; // each shape keeps screens of its own
+            bool roomy = shape.Width >= shape.Height * 2.5f; // UltraWide: two full screens side by side
             Workspace? stored = LayoutStore.Load(stationary) is { } loaded ? OutOfHome(loaded) : null;
             workspace = stored ?? new Workspace();
             // The profile of the same name, if this mode has one.
@@ -1984,8 +2037,8 @@ internal static class LiveApp
                 bool lost = layout.Screens.Any(s => s.Visible && !s.FollowsMe && !whole.Contains(CanvasLayout.PixelOf(s.YawDeg, s.PitchDeg, held)));
                 if (stored is null || lost || !layout.Screens.Any(s => s.Visible && !s.FollowsMe))
                 {
-                    layout = CanvasLayout.Arrange(layout, ultraWide ? CanvasPreset.Two : CanvasPreset.One, PictureSize, held, main);
-                    Log.Line($"Stationary: laid the screens out on the held picture ({(ultraWide ? "UltraWide, side by side" : "one screen")}).");
+                    layout = CanvasLayout.Arrange(layout, roomy ? CanvasPreset.Two : CanvasPreset.One, PictureSize, held, main);
+                    Log.Line($"Stationary: laid the screens out on the held picture, {held.Width}x{held.Height} ({(roomy ? "side by side" : "one screen")}).");
                 }
                 layout = OnCanvas(layout);
             }
@@ -2065,6 +2118,13 @@ internal static class LiveApp
             int back = homeBackTo >= 0 && homeBackTo < workspace.Profiles.Count && homeBackTo != workspace.Active ? homeBackTo
                 : workspace.Profiles.ToList().FindIndex(p => !string.Equals(p.Name, HomeName, StringComparison.OrdinalIgnoreCase));
             if (back >= 0) UseWorkspace(workspace.Select(back));
+            if (blank)
+            {
+                // Hidden by a fist while in Home: leaving always brings your screens back.
+                blank = false;
+                settings.SetBlank(false);
+                Publish();
+            }
             settings.SetHomeOn(InHome());
             Notice($"Back to {workspace.Current.Name}", 2);
             Log.Line("XR Home off.");
@@ -2460,9 +2520,17 @@ internal static class LiveApp
         onSign = sign =>
         {
             Log.Line($"Hand sign: {sign}.");
+            // In XR Home the hand is busy pointing at tiles: an open hand or a closed one there is not a sign.
+            if (homePanel is not null && sign is HandSign.Palm or HandSign.Fist) return;
             switch (sign)
             {
-                case HandSign.Palm when !blank:
+                case HandSign.Palm when blank: // everything hidden: an open palm brings it back too
+                    blank = false;
+                    settings.SetBlank(false);
+                    Publish();
+                    Notice("Screens back", 2);
+                    return;
+                case HandSign.Palm:
                     if (lastHidden is { } id && clock.Elapsed.TotalSeconds - lastHiddenAt < 120 && layout.Find(id) is { Visible: false } back)
                     {
                         lastHidden = null;
@@ -3031,7 +3099,7 @@ internal static class LiveApp
             // Windows can move the glasses among the monitors at any time (Display settings, or a monitor
             // coming or going). The scene and the rule that keeps the pointer out of it have to move along:
             // left where they were, they blocked the pointer from whichever monitor took that place.
-            if (fullScreen && !direct && now.FirstOrDefault(d => d.Id == targetId) is { } resized && resized.Bounds.Size != area.Size)
+            if (fullScreen && !direct && !gameMode && now.FirstOrDefault(d => d.Id == targetId) is { } resized && resized.Bounds.Size != area.Size)
             {
                 Log.Line($"The glasses changed to {resized.Bounds.Width}x{resized.Bounds.Height} (their ultrawide, say); starting the scene again at that size.");
                 s_unplugged = true;
@@ -3077,6 +3145,7 @@ internal static class LiveApp
             // While the extra monitors are being rebuilt, only real monitors are.
             IReadOnlyList<DisplayInfo> addable = gameMode ? [] : settled ? AutoAddable() : AutoAddable().Where(d => !VirtualMonitors.IsVirtual(d)).ToList();
             layout = placeNewAtGaze(beforeLayout, LayoutStore.WithScreensFor(layout, addable, OpticsFor(view)));
+            layout = OnCanvas(layout); // a monitor that changed shape still fits on the held picture
             Log.Line($"Monitors changed: {sources.Count} to show, {layout.Screens.Count} screens{(layout.Screens.Count > before ? " (new screen added)" : "")}.");
             LineUpDesktops(now);
             ShowVirtual();
@@ -3146,10 +3215,10 @@ internal static class LiveApp
             if (!fullScreen || args.Contains("--keep-modes") || shownOn.RefreshHz < 1) return;
             foreach (DisplayInfo d in sources.Where(VirtualMonitors.IsVirtual))
             {
-                // 60 Hz unless the wearer marked the screen for playing: kinder to the graphics card, no cost in
-                // delay (see DisplayModes.Better). The size is the wearer's choice too: standard or an ultrawide.
+                // As fast as the glasses refresh, so scrolling and video look as smooth as the glasses allow; 60 Hz
+                // if the wearer set the screen to spare the graphics card. The size is the wearer's choice too.
                 ScreenSpec? spec = layout.Screens.FirstOrDefault(s => string.Equals(s.DisplayName, d.Id, StringComparison.OrdinalIgnoreCase));
-                int hz = spec is { RefreshHz: >= 100 } ? 120 : 60;
+                int hz = spec is { RefreshHz: 60 } ? 60 : (int)Math.Round(shownOn.RefreshHz); // matches the glasses unless set to 60
                 (int wantWidth, int wantHeight) = (spec?.PixelWidth ?? 0, spec?.PixelHeight ?? 0);
 
                 if (DisplayModes.Current(d.DeviceName) is not { } current) continue;
@@ -3190,6 +3259,10 @@ internal static class LiveApp
         // ---- drawing -------------------------------------------------------------------------------
         double statusAt = 0, lastTime = 0, lastLook = 0;
         var steadier = new Steadier();
+        // Stationary at rest: the frame last sent, so an unchanged one can be left out (Presenter.SkipFrame).
+        Snapshot? drawnSnapshot = null;
+        Quaternion drawnLook = Quaternion.Identity;
+        double drawnAt = 0, quietSince = 0;
         long lastFrames = 0, lastSamples = 0;
         float fps = 0, trackHz = 0;
 
@@ -3207,6 +3280,8 @@ internal static class LiveApp
             lock (gate)
             {
                 noticeNow = time < noticeUntil ? notice : "";
+                // Everything hidden: say so, and how to bring it back, for as long as it lasts.
+                if (now.Blank && noticeNow.Length == 0) noticeNow = "Screens hidden  ·  open palm, Ctrl+Alt+B or \"Shift, show\" brings them back";
                 overlayNow = now.StatusPinned || time < overlayUntil || noticeNow.Length > 0;
                 recenterNow = recenter;
                 recenter = false;
@@ -3220,7 +3295,7 @@ internal static class LiveApp
             bool canvas = shared.HoldHead;
             DisplayOptics optics = canvas ? CanvasOf(now.View, shared.UltraWide) : OpticsOf(now.View);
             scene.Apply(now.Layout, now.Sources, now.Windows, optics);
-            scene.Update();
+            bool newPicture = scene.Update();
             scene.RulerVisible = now.View.Ruler;
             scene.OverlayVisible = overlayNow;
 
@@ -3279,9 +3354,10 @@ internal static class LiveApp
             Quaternion head = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -drift) * steadyPose * trim;
             // Stationary: the glasses hold the picture still in the room themselves, so XrShift's camera stays put and
             // the screens are drawn flat on that picture. Only things fixed to your view follow where you look on it.
-            Quaternion look = head;
+            // The glasses' menu size and distance only change where a look lands on the picture (CanvasGain).
+            Quaternion look = canvas ? CanvasLayout.Gaze(head, now.View.CanvasGain) : head;
             if (canvas) head = Quaternion.Identity;
-            renderer.LockedLook = canvas && tracker.HasPose ? pose.Orientation * trim : null;
+            renderer.LockedLook = canvas && tracker.HasPose ? CanvasLayout.Gaze(pose.Orientation * trim, now.View.CanvasGain) : null;
             scene.SetHands(shared.HandsShown, shared.HandsFrame, shared.HandsPinching, shared.HandsStatus);
             scene.SetMenu(shared.HandsShown || shared.PadMenu ? shared.MenuItems : null, shared.MenuHighlight);
             scene.SetAim(shared.HandsShown && shared.MenuItems is null ? shared.Aim : null);
@@ -3296,6 +3372,24 @@ internal static class LiveApp
             scene.Look(look, now.View.Dim, now.Blank, dt, now.View.EasyReading, now.View.PeekDown && !canvas);
             scene.PointToHiddenScreens(look, optics, now.View.EdgeArrows && !canvas); // on the held picture every screen is in reach
             renderer.Stereo = now.View.Wide3D && !shared.UltraWide;
+
+            // Stationary, reading a page that does not change, nothing fixed to your view: the glasses already show
+            // exactly this picture, so it is not drawn or sent again. Anything new (a picture from a screen, a look
+            // at another spot, a message, a menu) draws at once; and once every half second regardless.
+            bool still = canvas && !newPicture && ReferenceEquals(now, drawnSnapshot) && !overlayNow
+                && !now.View.Ruler && !shared.HudVisible && !shared.HandsShown && !shared.PadMenu && shared.MenuItems is null
+                && !shared.HomeVisible && !shared.BarVisible && !shared.CardVisible && !shared.CommandsVisible && shared.Dwell is null
+                && !shared.PreviewWanted && presenter.Recorder is null && !now.Layout.Screens.Any(s => s.Visible && s.FollowsMe)
+                && Quaternion.Dot(look, drawnLook) is var d && MathF.Abs(d) > 0.9999996f; // within about 0.1 degree
+            if (!still) quietSince = time;
+            if (still && time - quietSince > 0.4 && time - drawnAt < 0.5)
+            {
+                presenter.SkipFrame = true;
+                return;
+            }
+            drawnSnapshot = now;
+            drawnLook = look;
+            drawnAt = time;
             renderer.Draw(head, optics);
 
             if (previewNow0() - ratesAt >= 2)

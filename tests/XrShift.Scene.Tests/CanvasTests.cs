@@ -158,4 +158,57 @@ public class CanvasTests
         Quaternion raw = Quaternion.CreateFromYawPitchRoll(0.001f, 0, 0);
         Assert.Equal(raw, off.Step(raw, 1 / 120f));
     }
+
+    [Fact]
+    public void EveryShapeOfTheHeldPictureHasTheSamePixelSize()
+    {
+        DisplayOptics normal = CanvasLayout.Held(1920, 1080), wide = CanvasLayout.Held(3840, 1080), tall = CanvasLayout.Held(1920, 2160);
+        Assert.Equal(normal.FocalPixels, wide.FocalPixels, 1);
+        Assert.Equal(normal.FocalPixels, tall.FocalPixels, 1);
+        Assert.InRange(normal.HorizontalFovDeg, 50.5f, 50.8f); // the One Pro's own 171 in at 4 m
+        // A 1920-pixel screen is the same size on both pictures.
+        var spec = new ScreenSpec { Scale = 1f };
+        Assert.Equal(CanvasLayout.BoxOf(spec, 1920, 1080, normal).W, CanvasLayout.BoxOf(spec, 1920, 1080, wide).W, 1);
+    }
+
+    [Fact]
+    public void GazeLandsWhereTheGlassesShowThePicture()
+    {
+        // The glasses' menu set to a bigger picture: a pixel looks 1.3 times as big, so a look 10 degrees right
+        // lands on the pixel the glasses show there, nearer the middle of XrShift's picture.
+        Quaternion look = Quaternion.CreateFromYawPitchRoll(-10f * MathF.PI / 180f, 0, 0);
+        Vector3 ahead = Vector3.Transform(-Vector3.UnitZ, CanvasLayout.Gaze(look, 1.3f));
+        float yaw = MathF.Atan2(-ahead.X, -ahead.Z) * 180f / MathF.PI;
+        Assert.Equal(MathF.Atan(1.3f * MathF.Tan(-10f * MathF.PI / 180f)) * 180f / MathF.PI, yaw, 2);
+        Assert.Equal(look, CanvasLayout.Gaze(look, 1f));
+    }
+
+    static Vector3[] Hand(float x, float y)
+    {
+        var p = new Vector3[21];
+        for (int i = 0; i < 21; i++) p[i] = new Vector3(x + (i % 5) * 0.02f, y - (i / 5) * 0.03f, 0);
+        return p;
+    }
+
+    [Fact]
+    public void AFingerMixUpIsHeldBackAndARealMoveComesThrough()
+    {
+        var filter = new HandGlitches();
+        Vector3[] good = Hand(0.5f, 0.5f);
+        filter.Step([good], 0);
+        // The index tip jumps to where the little finger was; the wrist stays.
+        Vector3[] mixed = (Vector3[])good.Clone();
+        mixed[8] = good[20];
+        mixed[4] = good[20] + new Vector3(0.3f, 0, 0);
+        Assert.Equal(good[8], filter.Step([mixed], 0.03)[0][8]);
+        Assert.Equal(1, filter.Held);
+        // Seen three pictures in a row, it is believed.
+        filter.Step([mixed], 0.06);
+        Assert.Equal(mixed[8], filter.Step([mixed], 0.09)[0][8]);
+        // A whole hand moving is never held back.
+        Vector3[] moved = Hand(0.6f, 0.5f);
+        var fresh = new HandGlitches();
+        fresh.Step([good], 0);
+        Assert.Equal(moved[8], fresh.Step([moved], 0.03)[0][8]);
+    }
 }

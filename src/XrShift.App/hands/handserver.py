@@ -152,7 +152,7 @@ def main():
         num_hands=args.hands,
         min_hand_detection_confidence=0.28,
         min_hand_presence_confidence=0.33,
-        min_tracking_confidence=0.33,
+        min_tracking_confidence=0.5,
     )
     # The camera's picture carries a fine checkerboard of noise on every pixel. Measured on a 10 s recording of
     # raised hands in a lit room (2026-12-07): the old brightening (curve + local contrast) made that noise louder

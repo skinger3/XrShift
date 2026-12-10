@@ -61,7 +61,7 @@ XR glasses are a big private screen you can wear. Out of the box, though, Window
 
 **Play games.**
 
-- **Plain screen:** one click hands the glasses back to Windows as an ordinary monitor, with nothing in between, so games run at full speed.
+- **Plain screen:** one click hands the glasses back to Windows as an ordinary monitor, with nothing in between, so games run at full speed. It's automatic: a game or video that goes full screen on the glasses gets them to itself (UltraWide included) and your screens come back when it closes.
 - **VR mode (experimental):** play SteamVR games seated. The glasses become a headset that follows your head turns, and a gamepad does the rest. No Man's Sky is a good one to start with.
 
 **Read without your glasses on.** If you normally wear glasses or contacts, the best fix is a pair of prescription lenses made for your XR glasses. Software can't change how your eyes focus. Until you have them, **Settings → Without your glasses** helps a lot: one slider sharpens text and boosts contrast, and one button makes every screen bigger.
@@ -135,6 +135,7 @@ These work from any program.
 - **Follow mode tracks turning, not moving.** If you lean or walk, the screens come with you. Over a long time "straight ahead" can drift a little; Ctrl+Alt+0 recentres.
 - **In Stationary mode your screens share the one picture the glasses hold.** For more room, turn on the glasses' UltraWide mode, or use Follow mode, where screens can be all around you.
 - **Follow mode has anti-shake.** Screens Follow options > Anti-shake smooths away tiny head movements so screens sit still; a real turn is followed at once.
+- **Which USB-C port, and 60 or 120 Hz.** The Home page shows whether the glasses are on the laptop's strong graphics chip (the right port) and their refresh rate. The glasses offer 120 Hz in their normal picture and 60 Hz in UltraWide and 3D; your screens update that often too.
 - **Each extra monitor costs a little.** Windows' compositor gets slightly slower with every extra desktop. Pinned windows cost almost nothing, so use them where you can.
 - **Hand tracking needs decent light.** The camera sees in grey.
 - **Tested on one laptop with one pair of glasses so far.** Reports from other setups are very welcome; please open an issue.

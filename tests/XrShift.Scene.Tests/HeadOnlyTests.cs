@@ -144,11 +144,11 @@ public class HeadOnlyTests
     {
         var signs = new HandSigns();
         double t = 0;
-        Assert.Equal(HandSign.None, Hold(signs, ref t, 0.5, Hand(Pose.Open)));
-        Assert.Equal(HandSign.Palm, Hold(signs, ref t, 0.5, Hand(Pose.Open)));
+        Assert.Equal(HandSign.None, Hold(signs, ref t, 0.6, Hand(Pose.Open)));
+        Assert.Equal(HandSign.Palm, Hold(signs, ref t, 0.8, Hand(Pose.Open)));
         Assert.Equal(HandSign.None, Hold(signs, ref t, 3, Hand(Pose.Open))); // still the same palm: once only
         Hold(signs, ref t, 0.3);
-        Assert.Equal(HandSign.Fist, Hold(signs, ref t, 1, Hand(Pose.Fist)));
+        Assert.Equal(HandSign.Fist, Hold(signs, ref t, 1.3, Hand(Pose.Fist)));
         Hold(signs, ref t, 0.3);
         Assert.Equal(HandSign.ThumbUp, Hold(signs, ref t, 1, Hand(Pose.ThumbUp)));
         Hold(signs, ref t, 1.2);

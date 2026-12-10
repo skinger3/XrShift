@@ -197,6 +197,14 @@ internal sealed class Presenter : IDisposable
     public Exception? Failure { get; private set; }
     /// <summary>While true nothing is drawn (the window is hidden for game mode).</summary>
     public volatile bool Paused;
+    /// <summary>
+    /// Set by the frame being drawn when nothing on it has changed (stationary, nothing moving): the picture
+    /// already on the glasses stays, nothing is drawn or sent, and the graphics card and Windows' compositor rest.
+    /// </summary>
+    public volatile bool SkipFrame;
+    /// <summary>Frames left out because nothing had changed.</summary>
+    public long Skipped => Interlocked.Read(ref _skipped);
+    long _skipped;
     /// <summary>While set, every finished frame is offered to it (recording a clip).</summary>
     public volatile ClipRecorder? Recorder;
 
@@ -242,6 +250,7 @@ internal sealed class Presenter : IDisposable
             try
             {
                 long last = Stopwatch.GetTimestamp();
+                bool rested = false;
                 while (_running)
                 {
                     if (Paused)
@@ -251,11 +260,22 @@ internal sealed class Presenter : IDisposable
                         continue;
                     }
                     long waitFrom = Stopwatch.GetTimestamp();
-                    _ = WaitForSingleObject(_frameReady, 100); // a timeout just means draw anyway
+                    // After a frame left out nothing was sent, so the swap chain has nothing to signal: just pace.
+                    if (rested) Doze(RefreshMs > 0 ? RefreshMs * 0.8 : 8);
+                    else _ = WaitForSingleObject(_frameReady, 100); // a timeout just means draw anyway
                     WaitForLateStart();
 
                     long start = Stopwatch.GetTimestamp();
+                    SkipFrame = false;
                     drawFrame();
+                    if (SkipFrame)
+                    {
+                        rested = true;
+                        last = Stopwatch.GetTimestamp();
+                        Interlocked.Increment(ref _skipped);
+                        continue;
+                    }
+                    rested = false;
                     _renderer.ResolveTo(_backBuffer);
                     Recorder?.Grab(_renderer.Context, _backBuffer);
                     long drawn = Stopwatch.GetTimestamp();
@@ -356,6 +376,15 @@ internal sealed class Presenter : IDisposable
         })
         { IsBackground = true, Name = "XrShift draw (direct)", Priority = ThreadPriority.Highest };
         _thread.Start();
+    }
+
+    /// <summary>Sleeps about this long, finer than Thread.Sleep where the high-resolution timer is there.</summary>
+    void Doze(double ms)
+    {
+        if (_timer == IntPtr.Zero) { Thread.Sleep(Math.Max(1, (int)ms)); return; }
+        long due = -(long)(ms * 10_000);
+        if (SetWaitableTimer(_timer, ref due, 0, IntPtr.Zero, IntPtr.Zero, false)) _ = WaitForSingleObject(_timer, 50);
+        else Thread.Sleep(Math.Max(1, (int)ms));
     }
 
     /// <summary>Sleeps until shortly before the next screen refresh, so the pose that goes into the frame is as new as possible.</summary>

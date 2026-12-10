@@ -2,6 +2,29 @@
 
 All notable changes to XrShift. Versions follow [semantic versioning](https://semver.org); dates are when the version was published.
 
+## 0.5.0
+
+From the first run with the glasses in Stationary and UltraWide.
+
+### Fixed
+- Heads-up panels, messages and menus no longer slant and stretch when you look to the side in Stationary. They slide flat across the picture to where you look (along a 32:9 picture) and always stay whole.
+- Size and Distance under Stationary options no longer change the size of the bars and messages. They only line up looking and pointing; screens and everything else keep one size, as on Windows' own desktop.
+- A fist in XR Home no longer hides your screens, and leaving XR Home always brings them back. While screens are hidden the glasses say so and how to bring them back. An open palm also brings them back.
+- Signs need a firmer hold (palm 1.2 s, fist 1 s), so a passing hand no longer recentres or hides by accident.
+- Hand tracking: when the camera mixes up fingers for a picture or two (the pointer jumping to the little finger in a dim room), XrShift keeps the last good hand until the new one is seen a few times in a row. The tracker also re-finds hands more often instead of following a bad guess.
+- A monitor that changes shape (Shape button) is refitted onto the held picture instead of overflowing it.
+- The glasses changing size while a game runs no longer pulls XrShift back over the game.
+
+### New
+- **Connection check** on the Home page: which graphics chip the glasses' USB-C port is wired to ("Right port" or "Slower port", with which port to try), the picture and its refresh rate, and why (the glasses offer 120 Hz in 16:9, 60 Hz in UltraWide and 3D). If Windows leaves the glasses below what they offer, XrShift switches them up when it starts, keeping the size.
+- **Smoother screens**: every screen now updates as often as the glasses refresh (120 times a second at 120 Hz) instead of at most 60. The Hz button on the Screen tab sets a screen to 60 Hz to spare the graphics card, for any screen. Extra monitors run at the glasses' rate too.
+- **Automatic plain screen**: a game or video that goes full screen on the glasses gets them to itself, so widescreen gaming looks exactly as without XrShift. Your screens come back when it closes (Games > Automatic).
+- Every shape of the glasses' picture (16:9, UltraWide 32:9, 21:9, 16:18) keeps its own layout.
+- The Screen tab shows a monitor's Windows scale when it is above 100%, which is why text can look bigger in XrShift than on the glasses' own desktop.
+
+### Faster
+- Stationary at rest draws nothing new: when no screen changes and nothing is fixed to your view, the frame is not drawn or sent again, so the graphics card and Windows' compositor rest while you read.
+
 ## 0.4.0
 
 ### Stationary, rebuilt

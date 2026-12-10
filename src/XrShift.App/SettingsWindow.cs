@@ -81,6 +81,7 @@ internal sealed class SettingsWindow : Form
     // Hands.
     readonly PillButton _hands = new(), _aimMode = new(), _camFlip = new();
     readonly PillButton _vrSteady = new();
+    readonly PillButton _autoPlain = new();
     readonly PillButton _lookClick = new(), _barOn = new(), _lockOn = new(), _lightOff = new(), _lightOn = new(), _lightStrong = new();
     SliderRow? _camFov, _reach;
     readonly Label _handState = new();
@@ -400,9 +401,10 @@ internal sealed class SettingsWindow : Form
         Place(_shape, _pageScreen, "Standard 16:9", 20, y, 226, 32, PillButton.Looks.Ghost,
             "For an extra monitor: its shape. An ultrawide is one long desktop for two or three windows side by side.");
         _shape.Click += (_, _) => ShowShapeMenu();
-        Place(_rate, _pageScreen, "60 Hz", 252, y, 108, 32, PillButton.Looks.Solid,
-            "For an extra monitor: 60 Hz for reading, easy on the graphics card. 120 Hz for a screen you play on.");
-        _rate.Click += (_, _) => Change(s => s with { RefreshHz = s.RefreshHz >= 100 ? 0 : 120 });
+        Place(_rate, _pageScreen, "120 Hz", 252, y, 108, 32, PillButton.Looks.Solid,
+            "How often this screen's picture is updated in the glasses. Lit: as often as the glasses refresh (120 Hz in their normal picture), " +
+            "for smooth scrolling, video and mouse. Click for 60 Hz: easier on the graphics card, fine for reading.");
+        _rate.Click += (_, _) => Change(s => s with { RefreshHz = s.RefreshHz == 60 ? 0 : 60 });
         y += 40;
         Place(_reading, _pageScreen, ReadingNames[0], 20, y, 226, 32, PillButton.Looks.Solid,
             "Reading mode for this screen. Dark turns white pages dark and keeps the colours, easy on the eyes for tickets " +
@@ -498,24 +500,27 @@ internal sealed class SettingsWindow : Form
         var tips = new Label
         {
             Text = "Double-click the glasses' button, then Spatial Screen:\n" +
-                   "•  Stabilizer on: the picture stays rock-steady.\n" +
-                   "•  UltraWide 32:9: room for two full screens side by side. XrShift notices it and keeps its own layout for it.\n" +
-                   "•  Windows must Extend to the glasses, not Duplicate (Win+P).",
+                   "•  UltraWide 32:9: two full screens side by side (21:9 and 16:18 work too). XrShift notices it and keeps a layout for each shape.\n" +
+                   "•  Stabilizer keeps the picture rock-steady; the glasses turn it on in Anchor by themselves.\n" +
+                   "•  Windows must Extend to the glasses, not Duplicate (Win+P).\n" +
+                   "•  Text bigger than on the glasses' own desktop? That screen's Windows scale is above 100% (the Screen tab says).",
             ForeColor = Ui.Muted, BackColor = Ui.Inspector, Font = Ui.Text(9f),
         };
-        tips.SetBounds(20, y, InspectorWidth - 40, 108);
+        tips.SetBounds(20, y, InspectorWidth - 40, 150);
         _pageStationary.Controls.Add(tips);
-        y += 112;
+        y += 154;
+        Head(_pageStationary, "Line up looking and pointing", ref y);
         var match = new Label
         {
-            Text = "For looking and pointing to line up, copy the menu's Screen Size and Distance:",
-            ForeColor = Ui.Ink, BackColor = Ui.Inspector, Font = Ui.Text(9f),
+            Text = "Only if you changed Screen Size or Distance in the glasses' menu: copy them here so a look or a point lands where you see it. " +
+                   "This never resizes your screens; for that, drag a corner or use Size on the Screen tab.",
+            ForeColor = Ui.Muted, BackColor = Ui.Inspector, Font = Ui.Text(9f),
         };
-        match.SetBounds(20, y, InspectorWidth - 40, 40);
+        match.SetBounds(20, y, InspectorWidth - 40, 84);
         _pageStationary.Controls.Add(match);
-        y += 40;
+        y += 86;
         _glassesSize = Slider(_pageStationary, "Size", ViewSettings.MinGlassesInches, ViewSettings.MaxGlassesInches, 1, 171, 0, " in", false,
-            "The Screen Size in your glasses' own menu (Spatial Screen). One Pro starts at 171 in. Your screens keep their places on the picture when you change it.", ref y,
+            "The Screen Size in your glasses' own menu (Spatial Screen). One Pro starts at 171 in. Only lines up looking and pointing; nothing on the picture changes.", ref y,
             v => ChangeView(s => s with { GlassesInches = v }));
         _glassesDistance = Slider(_pageStationary, "Distance", ViewSettings.MinGlassesMeters, ViewSettings.MaxGlassesMeters, 0.1f, 4, 1, " m", false,
             "The Screen Distance in your glasses' own menu, in meters. One Pro starts at 4 m.", ref y,
@@ -559,9 +564,9 @@ internal sealed class SettingsWindow : Form
             ["Screens stay put only as you turn", "Hand gestures"],
             "Switch with the button on your glasses.");
         Setup(_cardStationary, "Stationary", "", Ui.Violet, 36 + (w + 18),
-            "The glasses hold the picture still in the room. Walk up close.",
-            ["Rock steady, even walking", "Screens on any wall", "Hand gestures and quick menu"],
-            ["One direction shown at once"],
+            "The glasses hold the picture still; your screens sit on it, sharp and flat.",
+            ["Rock steady", "Side by side in UltraWide 32:9", "Hand gestures and quick menu"],
+            ["Screens share the glasses' picture"],
             "Switch with the button on your glasses.");
         Setup(_cardPlain, "Plain screen", "", Ui.Warn, 36 + 2 * (w + 18),
             "XrShift steps aside: the glasses are an ordinary monitor.",
@@ -582,9 +587,21 @@ internal sealed class SettingsWindow : Form
 
 
         // The glasses right now, and things you do often.
+        const int quickWidth = 452;
+        int statusWidth = ContentWidth - 72 - 18 - quickWidth;
         var status = new Card { Title = "Your glasses now", BackColor = Ui.Inspector };
-        status.SetBounds(36, top + h + 22, 560, 216);
-        _homeStatus.SetBounds(20, 56, 520, 96);
+        status.SetBounds(36, top + h + 22, statusWidth, 216);
+        // How the glasses are plugged in: the USB-C port's graphics chip and the picture, with what it means.
+        var linkHead = new Label { Text = "USB-C PORT AND PICTURE", Font = Ui.Text(8.5f, true), ForeColor = Ui.Accent, BackColor = Ui.Inspector, AutoSize = true };
+        linkHead.Location = new Point(400, 26);
+        status.Controls.Add(linkHead);
+        _linkText.SetBounds(400, 52, statusWidth - 420, 156);
+        _linkText.Font = Ui.Text(9.5f);
+        _linkText.ForeColor = Ui.Muted;
+        _linkText.BackColor = Ui.Inspector;
+        _linkText.Text = "Shows here once the glasses are plugged in: which graphics chip their USB-C port is wired to, and the picture's refresh rate.";
+        status.Controls.Add(_linkText);
+        _homeStatus.SetBounds(20, 56, 360, 96);
         _homeStatus.Text = "Waiting for the glasses.\nPlug them in, set Windows to Extend (Win+P), and XrShift takes it from there.";
         _homeStatus.Font = Ui.Text(10.5f);
         _homeStatus.ForeColor = Ui.Muted;
@@ -597,7 +614,7 @@ internal sealed class SettingsWindow : Form
         _homePage.Controls.Add(status);
 
         var quick = new Card { Title = "Quick actions", BackColor = Ui.Inspector };
-        quick.SetBounds(36 + 560 + 18, top + h + 22, ContentWidth - 72 - 560 - 18, 216);
+        quick.SetBounds(36 + statusWidth + 18, top + h + 22, quickWidth, 216);
         _homePage.Controls.Add(quick);
         int qx = 20, qy = 58;
         foreach ((string text, string hint, Action act) in new (string, string, Action)[]
@@ -614,7 +631,7 @@ internal sealed class SettingsWindow : Form
             Place(b, quick, text, qx, qy, 200, 40, PillButton.Looks.Solid, hint);
             b.Click += (_, _) => act();
             qx += 212;
-            if (qx + 200 > quick.Width - 10) { qx = 20; qy += 52; }
+            if (qx + 200 > quick.Width - 10) { qx = 20; qy += 50; }
         }
 
         _welcome.SetBounds((ContentWidth - 600) / 2, 90, 600, 420);
@@ -894,6 +911,10 @@ internal sealed class SettingsWindow : Form
         var plainGo = new PillButton();
         Place(plainGo, plain, "Turn plain screen on", 20, 160, 240, 42, PillButton.Looks.Accent, "Ctrl+Alt+G");
         plainGo.Click += (_, _) => GameModeChanged?.Invoke(!_gameOn);
+        Place(_autoPlain, plain, "Automatic", 272, 160, Math.Min(220, w - 292), 42, PillButton.Looks.Ghost,
+            "On: a game or video that goes full screen on the glasses gets plain screen by itself, so it looks exactly as without XrShift " +
+            "(UltraWide too). Your screens come back when it closes. Start the game on the glasses' display, or move it there with Win+Shift+arrow.");
+        _autoPlain.Click += (_, _) => ChangeView(s => s with { AutoPlain = !s.AutoPlain });
         _gamesPage.Controls.Add(plain);
 
         var vr = new Card
@@ -1146,7 +1167,7 @@ internal sealed class SettingsWindow : Form
     }
 
     DisplayOptics Optics => _glassesStationary
-        ? DisplayOptics.HeldCanvas(_canvasWidth, _canvasHeight, _view.HeldFovFor(_canvasWidth / (float)_canvasHeight))
+        ? CanvasLayout.Held(_canvasWidth, _canvasHeight)
         : DisplayOptics.OnePro with { HorizontalFovDeg = _view.FovDeg };
 
     /// <summary>The picture the glasses hold still, in pixels: 1920x1080, or 3840x1080 in their UltraWide mode.</summary>
@@ -1162,7 +1183,8 @@ internal sealed class SettingsWindow : Form
     {
         (int w, int h) = PictureSize(spec);
         CanvasLayout.Box box = CanvasLayout.BoxOf(spec, w, h, Optics);
-        return _view.GlassesInches * MathF.Sqrt(box.W * box.W + box.H * box.H) / MathF.Sqrt((float)_canvasWidth * _canvasWidth + (float)_canvasHeight * _canvasHeight);
+        // Every shape of the picture has the same pixel size as the 16:9 one the menu's Screen Size measures.
+        return _view.GlassesInches * MathF.Sqrt(box.W * box.W + box.H * box.H) / MathF.Sqrt(1920f * 1920f + 1080f * 1080f);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -1355,6 +1377,19 @@ internal sealed class SettingsWindow : Form
     public void SetHandStatus(string text)
     {
         if (_handState.Text != text) _handState.Text = text;
+    }
+
+    readonly Label _linkText = new();
+    int _glassesHz = 120;
+
+    /// <summary>How the glasses are connected (port, picture, refresh), for the Home page and the Screen tab.</summary>
+    public void SetGlassesLink(GlassesLink? link)
+    {
+        if (link is null) return;
+        _glassesHz = link.Now.Hz;
+        _linkText.Text = link.Explain();
+        _linkText.ForeColor = link.Good ? Ui.Ink : Ui.Warn;
+        LoadSelected();
     }
 
     /// <summary>A short line about the extra monitors, e.g. how many there are.</summary>
@@ -1701,7 +1736,8 @@ internal sealed class SettingsWindow : Form
 
         _choices.Clear();
         foreach (DisplayInfo d in _sources)
-            _choices.Add(new SourceChoice(ScreenSpec.DisplaySource(d.Id), d.Label));
+            _choices.Add(new SourceChoice(ScreenSpec.DisplaySource(d.Id), d.ScalePercent is var scale && scale != 100
+                ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{d.Label}  ·  Windows {scale}%") : d.Label));
         _choices.Add(new SourceChoice(ScreenSpec.TestSource, "Test picture"));
 
         Quietly(() =>
@@ -1743,11 +1779,13 @@ internal sealed class SettingsWindow : Form
         _visible.Text = spec is { Visible: false } ? "Hidden" : "Shown";
         _follows.On = spec?.FollowsMe ?? false;
         bool virtualMonitor = spec is not null && (CanAddMonitors || VirtualMonitors.Installed) && VirtualMonitors.IsVirtualId(spec.DisplayName);
-        _shape.Enabled = _rate.Enabled = virtualMonitor;
+        _shape.Enabled = virtualMonitor;
+        _rate.Enabled = spec is not null;
         (string name, _, _, _) = Shapes.FirstOrDefault(s => spec is not null && s.Width == spec.PixelWidth && s.Height == spec.PixelHeight, Shapes[0]);
         _shape.Text = virtualMonitor ? name : "Shape (extra monitors)";
-        _rate.Text = virtualMonitor && spec!.RefreshHz >= 100 ? "120 Hz" : "60 Hz";
-        _rate.On = virtualMonitor && spec!.RefreshHz >= 100;
+        bool light = spec is { RefreshHz: 60 };
+        _rate.Text = light ? "60 Hz" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{_glassesHz} Hz");
+        _rate.On = spec is not null && !light;
         _reading.Text = ReadingNames[Math.Clamp(spec?.Reading ?? 0, 0, 2)];
         _reading.On = spec is { Reading: > 0 };
         _sbs.On = spec?.SideBySide ?? false;
@@ -1787,6 +1825,7 @@ internal sealed class SettingsWindow : Form
         _lightOn.On = _view.HandLight == 1;
         _lightStrong.On = _view.HandLight == 2;
         _vrSteady.On = _view.VrSteady;
+        _autoPlain.On = _view.AutoPlain;
         _pointerOff.On = !_view.LookPointer;
         _pointerJump.On = _view.LookPointer && !_view.LookFollow;
         _pointerFollow.On = _view.LookPointer && _view.LookFollow;
